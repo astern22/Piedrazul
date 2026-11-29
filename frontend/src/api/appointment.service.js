@@ -72,6 +72,26 @@ export const appointmentService = {
   },
 
   /**
+   * Listado para el personal con nombre y documento del paciente, ordenado por hora.
+   * Alimenta la tabla de citas y la exportacion a CSV. Los filtros son opcionales.
+   * @param {Object} [params]
+   * @param {number|string} [params.professionalId] - ID del profesional
+   * @param {string} [params.date] - Fecha en formato YYYY-MM-DD
+   * @param {boolean} [params.includeCancelled=false] - Incluir citas canceladas
+   * @returns {Promise<Array<Object>>}
+   */
+  async list({ professionalId, date, includeCancelled = false } = {}) {
+    const response = await apiClient.get('/api/appointments/list', {
+      params: {
+        professionalId,
+        date,
+        includeCancelled,
+      },
+    })
+    return response.data
+  },
+
+  /**
    * Actualiza los datos de una cita existente.
    * @param {number|string} id - ID de la cita a actualizar
    * @param {Object} appointmentData - Datos de la cita

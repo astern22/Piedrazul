@@ -228,6 +228,19 @@ class ProfessionalServiceTest {
     }
 
     @Test
+    void testUpdateAppointmentInterval_InactiveProfessional_ThrowsException() {
+        sampleEntity.setActive(false);
+        when(repository.findById(1L)).thenReturn(Optional.of(sampleEntity));
+
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.updateAppointmentInterval(1L, 45));
+
+        assertEquals("El profesional no se encuentra activo. No se puede modificar su configuracion.",
+                ex.getMessage());
+        verify(repository, never()).save(any());
+    }
+
+    @Test
     void testFindFullNamesByUserIds() {
         UserEntity user = new UserEntity();
         user.setId(10L);

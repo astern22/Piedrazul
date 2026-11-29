@@ -1,5 +1,7 @@
 package co.edu.unicauca.piedrazul.scheduling.application;
 
+import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalRepository;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityEntity;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityRepository;
 import co.edu.unicauca.piedrazul.scheduling.presentation.dto.WeeklyAvailabilityRequest;
@@ -11,11 +13,14 @@ import java.util.List;
 public class WeeklyAvailabilityService {
 
     private final WeeklyAvailabilityRepository repository;
+    private final ProfessionalRepository professionalRepository;
 
     public WeeklyAvailabilityService(
-            WeeklyAvailabilityRepository repository) {
+            WeeklyAvailabilityRepository repository,
+            ProfessionalRepository professionalRepository) {
 
         this.repository = repository;
+        this.professionalRepository = professionalRepository;
     }
 
     public WeeklyAvailabilityEntity create(
@@ -24,6 +29,18 @@ public class WeeklyAvailabilityService {
         if (!request.startTime().isBefore(request.endTime())) {
             throw new RuntimeException(
                     "La hora de inicio debe ser anterior a la hora de finalizacion"
+            );
+        }
+
+        // Solo se configura la disponibilidad de profesionales que existen y estan activos
+        ProfessionalEntity professional =
+                professionalRepository.findById(request.professionalId())
+                        .orElseThrow(() ->
+                                new RuntimeException("Profesional no encontrado"));
+
+        if (!Boolean.TRUE.equals(professional.getActive())) {
+            throw new RuntimeException(
+                    "El profesional no se encuentra activo. No se puede configurar su disponibilidad."
             );
         }
 

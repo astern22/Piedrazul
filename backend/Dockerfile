@@ -5,6 +5,9 @@ FROM eclipse-temurin:21-jdk-jammy AS build
 WORKDIR /build
 
 COPY --chmod=0755 mvnw mvnw
+# En Windows git puede dejar mvnw con saltos de linea CRLF y el shell de Linux falla con
+# "./mvnw: not found". Se normalizan a LF para que el build funcione en cualquier equipo.
+RUN sed -i 's/\r$//' mvnw
 COPY .mvn/ .mvn/
 COPY pom.xml pom.xml
 

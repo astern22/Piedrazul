@@ -6,10 +6,16 @@ import {
   schedulingService,
   professionalService,
   patientService,
+  settingsService,
 } from "@/api";
 import { useAuth } from "@/composables/useAuth";
 import { validateAppointmentForm, hasErrors } from "@/utils/validators";
 import { professionalLabel, professionalNameById } from "@/utils/professionals";
+import {
+  buildAppointmentsCsv,
+  buildCsvFileName,
+  downloadCsv,
+} from "@/utils/csv";
 
 const router = useRouter();
 const { canManage, isPatient, isDoctor, isProfessional, isScheduler, isAdmin } = useAuth();
@@ -37,6 +43,32 @@ const errorMessage = ref("");
 const successMessage = ref("");
 const showCreateForm = ref(false);
 const isFiltered = ref(false);
+
+// Listado/exportacion (E4-HU01 y E4-HU02): errores de filtros, aviso y canceladas
+const filterErrors = ref({});
+const exportWarning = ref("");
+const includeCancelled = ref(false);
+
+// Ventana de agendamiento configurada por el administrador (E3-HU01)
+const bookingWindow = ref({ weeks: null, lastBookableDate: null });
+
+/** Nombre del paciente en la tabla (los pacientes ven sus propias citas sin nombre). */
+function patientDisplay(item) {
+  return item.patientName || `Paciente #${item.patientId}`;
+}
+
+/** El listado del personal trae el nombre del profesional; el del paciente se busca por id. */
+function professionalDisplay(item) {
+  return (
+    item.professionalName ||
+    professionalNameById(allProfessionals.value, item.professionalId)
+  );
+}
+
+/** "08:00:00" -> "08:00" */
+function formatTime(time) {
+  return time ? String(time).substring(0, 5) : "";
+}
 
 // Id del paciente vinculado al usuario autenticado (solo rol paciente)
 const currentPatient = ref(null);
@@ -169,23 +201,26 @@ const availableSlots = ref([]);
 const isLoadingSlots = ref(false);
 const selectedSlotIndex = ref(null);
 
-const showManualTime = computed(
-  () =>
-    form.value.professionalId &&
-    form.value.appointmentDate &&
-    !isLoadingSlots.value &&
-    availableSlots.value.length === 0,
+// Hasta donde se puede agendar segun la ventana configurada (si ya se cargo)
+const maxBookingDate = computed(
+  () => bookingWindow.value.lastBookableDate || undefined,
 );
 
-const todayStr = computed(() => new Date().toISOString().split("T")[0]);
+// Fecha local de hoy (toISOString usa UTC y en Colombia, UTC-5, adelanta el dia en la noche)
+function localDateString(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
+}
+
+const todayStr = computed(() => localDateString());
 
 // Formulario de nueva cita
 const form = ref({
   patientId: "",
   professionalId: "",
   appointmentDate: "",
-  startTime: "08:00",
-  endTime: "08:30",
+  startTime: "",
+  endTime: "",
 });
 
 // Filtros de busqueda
@@ -304,7 +339,9 @@ async function fetchAppointments() {
     if (isPatient.value) {
       appointments.value = await appointmentService.getMine();
     } else {
-      appointments.value = await appointmentService.getAll();
+      appointments.value = await appointmentService.list({
+        includeCancelled: includeCancelled.value,
+      });
     }
   } catch (error) {
     errorMessage.value = error.message || "Error al cargar las citas medicas.";
@@ -317,11 +354,16 @@ async function fetchAvailableSlots() {
   if (!form.value.professionalId || !form.value.appointmentDate) {
     availableSlots.value = [];
     selectedSlotIndex.value = null;
+    form.value.startTime = "";
+    form.value.endTime = "";
     return;
   }
 
   isLoadingSlots.value = true;
   selectedSlotIndex.value = null;
+  // Al cambiar profesional o fecha hay que elegir de nuevo una franja
+  form.value.startTime = "";
+  form.value.endTime = "";
   try {
     const slots = await schedulingService.getAvailableSlots(
       form.value.professionalId,
@@ -361,24 +403,38 @@ function selectSlot(slot, index) {
   form.value.endTime = slot.endTime.substring(0, 5);
 }
 
+function validateFilter() {
+  const errors = {};
+  if (!filter.value.professionalId) {
+    errors.professionalId = "Selecciona un médico/terapista.";
+  }
+  if (!filter.value.date) {
+    errors.date = "Selecciona una fecha.";
+  }
+  return errors;
+}
+
+// E4-HU01: listar las citas de un medico/terapista en una fecha (filtros obligatorios)
 async function handleSearch() {
-  if (!filter.value.professionalId && !filter.value.date) {
-    errorMessage.value = "Para buscar, selecciona un profesional o una fecha.";
+  errorMessage.value = "";
+  successMessage.value = "";
+  exportWarning.value = "";
+
+  filterErrors.value = validateFilter();
+  if (hasErrors(filterErrors.value)) {
+    errorMessage.value =
+      "Selecciona el médico/terapista y la fecha para listar las citas.";
     return;
   }
 
   isLoading.value = true;
-  errorMessage.value = "";
   isFiltered.value = true;
   try {
-    const params = {
-      professionalId: filter.value.professionalId || undefined,
-      date: filter.value.date || undefined,
-    };
-    // El paciente busca solo dentro de sus propias citas (el backend lo garantiza)
-    appointments.value = isPatient.value
-      ? await appointmentService.getMine(params)
-      : await appointmentService.search(params);
+    appointments.value = await appointmentService.list({
+      professionalId: filter.value.professionalId,
+      date: filter.value.date,
+      includeCancelled: includeCancelled.value,
+    });
   } catch (error) {
     errorMessage.value =
       error.message || "Error al buscar citas con los criterios indicados.";
@@ -390,113 +446,57 @@ async function handleSearch() {
 function handleClearSearch() {
   filter.value.professionalId = "";
   filter.value.date = "";
+  filterErrors.value = {};
+  exportWarning.value = "";
   isFiltered.value = false;
   fetchAppointments();
 }
 
-// Excel con configuracion regional en español separa las columnas con punto y coma
-const CSV_SEPARATOR = ";";
+function onIncludeCancelledChange() {
+  if (isFiltered.value) {
+    handleSearch();
+  } else {
+    fetchAppointments();
+  }
+}
 
+// E4-HU02: exportar a CSV las citas de un medico/terapista en una fecha
 async function exportToCSV() {
-  isExporting.value = true;
-  const escapeCSV = (value) => {
-    if (value === null || value === undefined) return "";
-    const str = String(value);
-    if (str.includes(CSV_SEPARATOR) || str.includes(",") || str.includes("\n") || str.includes('"')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
-
   errorMessage.value = "";
+  successMessage.value = "";
+  exportWarning.value = "";
+
+  // CA03: sin medico o sin fecha se bloquea, se resaltan los campos y se avisa
+  filterErrors.value = validateFilter();
+  if (hasErrors(filterErrors.value)) {
+    exportWarning.value =
+      "Para exportar debes seleccionar el médico/terapista y la fecha (ambos son obligatorios).";
+    return;
+  }
+
+  isExporting.value = true;
   try {
-    if (!appointments.value || appointments.value.length === 0) {
-      errorMessage.value = "No hay datos para exportar.";
+    // Siempre se consulta de nuevo con los filtros elegidos: no depende de lo que muestre la tabla
+    const items = await appointmentService.list({
+      professionalId: filter.value.professionalId,
+      date: filter.value.date,
+      includeCancelled: false,
+    });
+
+    // CA02: sin citas no se genera un archivo vacio
+    if (!items || items.length === 0) {
+      exportWarning.value =
+        "No se encontraron registros de citas para los filtros seleccionados";
       return;
     }
 
-    const patientIds = [
-      ...new Set(appointments.value.map((item) => item.patientId)),
-    ];
-    const patientResults = await Promise.allSettled(
-      patientIds.map((id) => patientService.getById(id)),
-    );
-    const failedLookups = patientResults.filter((r) => r.status === "rejected");
-    if (failedLookups.length > 0) {
-      console.warn("No se pudo cargar el paciente:", failedLookups.map((r) => r.reason));
-      errorMessage.value = `No se pudieron cargar los datos de ${failedLookups.length} paciente(s); en el archivo aparecen sin nombre ni documento.`;
-    }
-    const patientsById = new Map();
-    patientResults.forEach((result, index) => {
-      if (result.status === "fulfilled" && result.value) {
-        patientsById.set(patientIds[index], {
-          fullName: result.value.fullName,
-          documentNumber: result.value.documentNumber,
-        });
-      }
-    });
+    const professionalName =
+      items[0].professionalName ||
+      professionalNameById(allProfessionals.value, filter.value.professionalId);
+    const fileName = buildCsvFileName(professionalName, filter.value.date);
 
-    const columns = [
-      { key: "id", label: "ID" },
-      { key: "patientName", label: "Paciente" },
-      { key: "documentNumber", label: "Documento" },
-      { key: "professionalName", label: "Profesional" },
-      { key: "appointmentDate", label: "Fecha" },
-      { key: "startTime", label: "Hora Inicio" },
-      { key: "endTime", label: "Hora Fin" },
-      { key: "status", label: "Estado" },
-    ];
-
-    const dataToExport = appointments.value.map((item) => {
-      const patient = patientsById.get(item.patientId);
-      return {
-        id: item.id,
-        patientName: patient?.fullName || `Paciente #${item.patientId}`,
-        documentNumber: patient?.documentNumber || "",
-        professionalName: professionalNameById(
-          allProfessionals.value,
-          item.professionalId,
-        ),
-        appointmentDate: item.appointmentDate,
-        startTime: item.startTime,
-        endTime: item.endTime,
-        status: item.status,
-      };
-    });
-
-    const headers = columns.map((col) => escapeCSV(col.label)).join(CSV_SEPARATOR);
-    const rows = dataToExport.map((item) =>
-      columns
-        .map((col) => {
-          const value = item[col.key];
-          if (col.key === "documentNumber" && value) {
-            const formulaText = String(value).replace(/"/g, '""');
-            return escapeCSV(`="${formulaText}"`);
-          }
-          return escapeCSV(value);
-        })
-        .join(CSV_SEPARATOR),
-    );
-
-    const csvContent = [headers, ...rows].join("\r\n");
-
-    const BOM = "\uFEFF";
-    const blob = new Blob([BOM + csvContent], {
-      type: "text/csv;charset=utf-8;",
-    });
-    const url = URL.createObjectURL(blob);
-
-    const link = document.createElement("a");
-    link.href = url;
-    // El nombre usa la fecha del filtro; si se filtro solo por profesional, la fecha de hoy
-    const dateStr = filter.value.date || new Date().toISOString().split("T")[0];
-    link.setAttribute("download", `citas_medicas_${dateStr}.csv`);
-
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-
-    URL.revokeObjectURL(url);
+    downloadCsv(fileName, buildAppointmentsCsv(items));
+    successMessage.value = `Se exportaron ${items.length} cita(s) en el archivo ${fileName}.`;
   } catch (error) {
     errorMessage.value = error.message || "No se pudo exportar las citas.";
   } finally {
@@ -518,6 +518,10 @@ async function handleCreate() {
   }
 
   fieldErrors.value = validateAppointmentForm(form.value);
+  // El horario solo se elige entre las franjas disponibles que muestra el sistema
+  if (!form.value.startTime || !form.value.endTime) {
+    fieldErrors.value.startTime = "Selecciona una franja horaria disponible.";
+  }
   if (hasErrors(fieldErrors.value)) {
     errorMessage.value = "Corrige los errores del formulario de cita.";
     return;
@@ -540,8 +544,8 @@ async function handleCreate() {
         isPatient.value && currentPatient.value ? currentPatient.value.id : "",
       professionalId: "",
       appointmentDate: "",
-      startTime: "08:00",
-      endTime: "08:30",
+      startTime: "",
+      endTime: "",
     };
     fieldErrors.value = {};
     availableSlots.value = [];
@@ -644,8 +648,22 @@ function handleCancel(appointmentOrId) {
   }
 }
 
+async function loadBookingWindow() {
+  try {
+    const data = await settingsService.getBookingWindow();
+    bookingWindow.value = {
+      weeks: data?.bookingWindowWeeks ?? null,
+      lastBookableDate: data?.lastBookableDate ?? null,
+    };
+  } catch (error) {
+    // Sin la ventana el formulario sigue funcionando: el backend valida igualmente
+    console.warn("No se pudo cargar la ventana de agendamiento:", error);
+  }
+}
+
 onMounted(async () => {
   loadProfessionals();
+  loadBookingWindow();
 
   if (isPatient.value) {
     await loadPatientsList();
@@ -690,6 +708,9 @@ onMounted(async () => {
     </div>
     <div v-if="successMessage" class="alert alert-success">
       {{ successMessage }}
+    </div>
+    <div v-if="exportWarning" class="alert alert-warning-custom" role="alert">
+      {{ exportWarning }}
     </div>
 
     <!-- Formulario para agendar cita -->
@@ -784,37 +805,15 @@ onMounted(async () => {
               v-model="form.appointmentDate"
               type="date"
               :min="todayStr"
+              :max="maxBookingDate"
               :disabled="isSubmitting"
             />
+            <span v-if="bookingWindow.weeks && maxBookingDate" class="text-muted-xs">
+              Puedes agendar hasta el {{ maxBookingDate }} ({{ bookingWindow.weeks }}
+              {{ bookingWindow.weeks === 1 ? "semana" : "semanas" }}).
+            </span>
             <span v-if="fieldErrors.appointmentDate" class="field-error">{{
               fieldErrors.appointmentDate
-            }}</span>
-          </div>
-
-          <div v-if="showManualTime" class="form-group">
-            <label for="startTime">Hora Inicio</label>
-            <input
-              id="startTime"
-              v-model="form.startTime"
-              type="time"
-              :disabled="isSubmitting"
-            />
-            <span v-if="fieldErrors.startTime" class="field-error">{{
-              fieldErrors.startTime
-            }}</span>
-          </div>
-
-          <div v-if="showManualTime" class="form-group">
-            <label for="endTime">Hora Fin</label>
-            <input
-              id="endTime"
-              v-model="form.endTime"
-              type="time"
-              :disabled="isSubmitting"
-            />
-            <span class="text-muted-xs"></span>
-            <span v-if="fieldErrors.endTime" class="field-error">{{
-              fieldErrors.endTime
             }}</span>
           </div>
         </div>
@@ -829,8 +828,8 @@ onMounted(async () => {
             <span class="spinner-sm"></span> Calculando franjas libres...
           </div>
           <div v-else-if="availableSlots.length === 0" class="no-slots">
-            No se encontraron franjas libres para este dia. Puedes ingresar el
-            horario manualmente arriba.
+            No hay franjas disponibles para este día. Elige otra fecha u otro
+            profesional.
           </div>
           <div v-else class="slots-container">
             <button
@@ -845,6 +844,9 @@ onMounted(async () => {
               {{ slot.endTime.substring(0, 5) }}
             </button>
           </div>
+          <span v-if="fieldErrors.startTime" class="field-error">{{
+            fieldErrors.startTime
+          }}</span>
         </div>
 
         <div class="form-actions mt-3">
@@ -1034,12 +1036,16 @@ onMounted(async () => {
 
     <!-- Barra de busqueda y filtros -->
     <div class="card filter-card" v-if="!isPatient"> 
-      <h4>Filtrar Citas por Profesional o Fecha</h4>
+      <h4>Listar y exportar citas por médico/terapista y fecha</h4>
       <form @submit.prevent="handleSearch" class="filter-form">
         <div class="form-group">
           <label for="filterProfId">Profesional</label>
-          <select id="filterProfId" v-model="filter.professionalId">
-            <option value="">Todos los profesionales</option>
+          <select
+            id="filterProfId"
+            v-model="filter.professionalId"
+            :class="{ 'input-invalid': filterErrors.professionalId }"
+          >
+            <option value="">Selecciona un médico/terapista</option>
             <option
               v-for="prof in professionals"
               :key="prof.id"
@@ -1048,10 +1054,35 @@ onMounted(async () => {
               {{ professionalLabel(prof) }}
             </option>
           </select>
+          <span
+            v-if="filterErrors.professionalId"
+            class="field-error-msg"
+            role="alert"
+            >{{ filterErrors.professionalId }}</span
+          >
         </div>
         <div class="form-group">
           <label for="filterDate">Fecha</label>
-          <input id="filterDate" v-model="filter.date" type="date" />
+          <input
+            id="filterDate"
+            v-model="filter.date"
+            type="date"
+            :class="{ 'input-invalid': filterErrors.date }"
+          />
+          <span v-if="filterErrors.date" class="field-error-msg" role="alert">{{
+            filterErrors.date
+          }}</span>
+        </div>
+        <div class="form-group filter-check">
+          <label for="includeCancelled" class="check-label">
+            <input
+              id="includeCancelled"
+              v-model="includeCancelled"
+              type="checkbox"
+              @change="onIncludeCancelledChange"
+            />
+            Incluir canceladas
+          </label>
         </div>
         <div class="filter-buttons">
           <button type="submit" class="btn btn-primary" :disabled="isLoading">
@@ -1065,6 +1096,15 @@ onMounted(async () => {
           >
             Limpiar
           </button>
+          <button
+            type="button"
+            @click="exportToCSV"
+            class="btn btn-outline"
+            :disabled="isLoading || isExporting"
+          >
+            <span v-if="isExporting" class="spinner-sm"></span>
+            <span v-else>Exportar a CSV</span>
+          </button>
         </div>
       </form>
     </div>
@@ -1072,16 +1112,10 @@ onMounted(async () => {
     <!-- Tabla de Citas -->
     <div class="card table-card">
       <div class="table-header" style="display: flex; justify-content: space-between; align-items: baseline;">
-        <h3>Citas Medicas ({{ appointments.length }})</h3>
-        <button
-          v-if="isFiltered && appointments.length > 0"
-          @click="exportToCSV"
-          type="button"
-          class="btn btn-primary"
-          :disabled="isLoading || isExporting"
-        >
-          Exportar a CSV
-        </button>
+        <h3>Citas Medicas</h3>
+        <span class="total-badge">
+          Total de citas: <strong>{{ appointments.length }}</strong>
+        </span>
       </div>
 
       <div v-if="isLoading" class="loading-state">
@@ -1101,7 +1135,8 @@ onMounted(async () => {
           <thead>
             <tr>
               <th>ID</th>
-              <th>Paciente</th>
+              <th v-if="!isPatient">Paciente</th>
+              <th v-if="!isPatient">Documento</th>
               <th>Profesional</th>
               <th>Fecha</th>
               <th>Horario</th>
@@ -1112,16 +1147,20 @@ onMounted(async () => {
           <tbody>
             <tr v-for="item in appointments" :key="item.id">
               <td class="cell-id">#{{ item.id }}</td>
-              <td>
-                <strong>Paciente #{{ item.patientId }}</strong>
+              <td v-if="!isPatient">
+                <strong>{{ patientDisplay(item) }}</strong>
+              </td>
+              <td v-if="!isPatient" class="font-mono">
+                {{ item.documentNumber || "—" }}
               </td>
               <td>
-                {{
-                  professionalNameById(allProfessionals, item.professionalId)
-                }}
+                {{ professionalDisplay(item) }}
+                <div v-if="item.specialtyName" class="text-muted-xs">
+                  {{ item.specialtyName }}
+                </div>
               </td>
               <td>{{ item.appointmentDate }}</td>
-              <td>{{ item.startTime }} - {{ item.endTime }}</td>
+              <td>{{ formatTime(item.startTime) }} - {{ formatTime(item.endTime) }}</td>
               <td>
                 <span
                   class="status-badge"
@@ -1371,6 +1410,33 @@ onMounted(async () => {
 .filter-buttons {
   display: flex;
   gap: 0.5rem;
+}
+
+.filter-check {
+  flex: 0 0 auto;
+  min-width: 0;
+  justify-content: center;
+}
+
+.filter-check .check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.filter-check input {
+  padding: 0;
+  width: auto;
+}
+
+.total-badge {
+  background: #f3e8ff;
+  color: #4d1d93;
+  font-size: 0.85rem;
+  padding: 0.25rem 0.75rem;
+  border-radius: 9999px;
 }
 
 .form-group {

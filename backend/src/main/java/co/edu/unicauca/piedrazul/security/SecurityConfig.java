@@ -35,6 +35,18 @@ public class SecurityConfig {
                         .requestMatchers("/api/users/**")
                         .hasRole("ADMIN")
 
+                        // Parametros de agendamiento: solo el administrador los configura
+                        // (ventana en semanas, horarios semanales y duracion de las citas).
+                        // Consultarlos (GET) queda abierto a cualquier usuario autenticado.
+                        .requestMatchers(HttpMethod.PUT, "/api/settings/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/availability/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/availability/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/professionals/*/appointment-interval")
+                        .hasRole("ADMIN")
+
                         // Pacientes: cada paciente solo accede a su propio registro (/me)
                         .requestMatchers(HttpMethod.GET, "/api/patients/me")
                         .authenticated()

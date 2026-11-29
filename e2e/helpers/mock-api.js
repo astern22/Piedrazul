@@ -4,6 +4,17 @@
  * como contra los contenedores reales de Docker (si E2E_USE_REAL_BACKEND=true).
  */
 
+/**
+ * Fecha de las citas de prueba: manana (hora local). Siempre es futura y esta dentro de la
+ * ventana de agendamiento, asi las pruebas no caducan con el paso del tiempo.
+ */
+function localDateString(date) {
+  const pad = n => String(n).padStart(2, '0')
+  return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
+}
+
+export const E2E_DATE = localDateString(new Date(Date.now() + 24 * 60 * 60 * 1000))
+
 export async function setupE2EEnvironment(page) {
   if (process.env.E2E_USE_REAL_BACKEND === 'true') {
     return
@@ -49,7 +60,7 @@ export async function setupE2EEnvironment(page) {
       id: 1,
       patientId: 1,
       professionalId: 2,
-      appointmentDate: '2026-11-28',
+      appointmentDate: E2E_DATE,
       startTime: '08:00:00',
       endTime: '08:30:00',
       status: 'SCHEDULED',
@@ -57,7 +68,7 @@ export async function setupE2EEnvironment(page) {
     },
   ]
 
-  const bookedSlots = new Set(['2026-11-28_2_08:00'])
+  const bookedSlots = new Set([`${E2E_DATE}_2_08:00`])
 
   const professionals = [
     {
@@ -121,6 +132,18 @@ export async function setupE2EEnvironment(page) {
     })
   })
 
+  // Interceptar la ventana de agendamiento configurada por el administrador
+  await page.route('**/api/settings/booking-window', async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({
+        bookingWindowWeeks: 4,
+        lastBookableDate: localDateString(new Date(Date.now() + 28 * 24 * 60 * 60 * 1000)),
+      }),
+    })
+  })
+
   // Interceptar lista de profesionales
   await page.route('**/api/professionals**', async route => {
     await route.fulfill({
@@ -133,7 +156,7 @@ export async function setupE2EEnvironment(page) {
   // Interceptar cálculo de franjas horarias disponibles
   await page.route('**/api/availability/professional/*/slots**', async route => {
     const url = new URL(route.request().url())
-    const date = url.searchParams.get('date') || '2026-11-28'
+    const date = url.searchParams.get('date') || E2E_DATE
 
     const allSlots = [
       { startTime: '08:00:00', endTime: '08:30:00' },

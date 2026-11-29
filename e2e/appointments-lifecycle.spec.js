@@ -1,6 +1,6 @@
 // @ts-check
 import { test, expect } from '@playwright/test'
-import { setupE2EEnvironment, loginAsPatient } from './helpers/mock-api.js'
+import { setupE2EEnvironment, loginAsPatient, E2E_DATE } from './helpers/mock-api.js'
 
 test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas', () => {
   test.beforeEach(async ({ page }) => {
@@ -27,9 +27,9 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     await expect(professionalSelect).toBeVisible()
     await professionalSelect.selectOption('2')
 
-    // 5. Seleccionar una fecha válida (futura)
+    // 5. Seleccionar una fecha válida (futura y dentro de la ventana de agendamiento)
     const dateInput = page.locator('#appointmentDate')
-    await dateInput.fill('2026-11-28')
+    await dateInput.fill(E2E_DATE)
 
     // 6. Esperar y seleccionar una franja horaria libre (slot chip de 10:00 a 10:30)
     const slotChip = page.locator('.slot-chip', { hasText: '10:00' })
@@ -50,7 +50,7 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     // 9. Verificar que la cita figure en la tabla en estado PROGRAMADA / SCHEDULED
     const appointmentsTable = page.locator('.data-table')
     await expect(appointmentsTable).toBeVisible()
-    await expect(appointmentsTable).toContainText('2026-11-28')
+    await expect(appointmentsTable).toContainText(E2E_DATE)
     await expect(appointmentsTable).toContainText(/PROGRAMADA|SCHEDULED/i)
   })
 
@@ -61,7 +61,7 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     // 2. Agendar cita en franja 10:00
     await page.getByRole('button', { name: /Agendar Cita/i }).click()
     await page.locator('#professionalId').selectOption('2')
-    await page.locator('#appointmentDate').fill('2026-11-28')
+    await page.locator('#appointmentDate').fill(E2E_DATE)
 
     const slotChip = page.locator('.slot-chip', { hasText: '10:00' })
     await expect(slotChip).toBeVisible({ timeout: 10000 })
@@ -81,14 +81,14 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     // 4. Comprobar que la cita persiste intacta en la tabla tras la recarga
     const table = page.locator('.data-table')
     await expect(table).toBeVisible({ timeout: 10000 })
-    await expect(table).toContainText('2026-11-28')
+    await expect(table).toContainText(E2E_DATE)
     await expect(table).toContainText('10:00')
     await expect(table).toContainText(/PROGRAMADA|SCHEDULED/i)
 
     // 5. Intentar agendar nuevamente en la misma fecha y comprobar que la franja ya no está disponible
     await page.getByRole('button', { name: /Agendar Cita/i }).click()
     await page.locator('#professionalId').selectOption('2')
-    await page.locator('#appointmentDate').fill('2026-11-28')
+    await page.locator('#appointmentDate').fill(E2E_DATE)
 
     // Esperar a que las franjas carguen confirmando que otra franja disponible está visible
     await expect(page.locator('.slot-chip', { hasText: '08:30' })).toBeVisible({ timeout: 10000 })
@@ -135,7 +135,7 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     // 8. Verificar que la franja horaria correspondiente vuelva a estar disponible
     await page.getByRole('button', { name: /Agendar Cita/i }).click()
     await page.locator('#professionalId').selectOption('2')
-    await page.locator('#appointmentDate').fill('2026-11-28')
+    await page.locator('#appointmentDate').fill(E2E_DATE)
 
     // La franja liberada (08:00) vuelve a ser visible en las disponibles
     await expect(page.locator('.slot-chip', { hasText: '08:00' })).toBeVisible({ timeout: 10000 })
