@@ -8,6 +8,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
@@ -41,6 +42,15 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, String>> handleStatus(ResponseStatusException ex) {
         String reason = ex.getReason() != null ? ex.getReason() : "Error en la solicitud";
         return body(HttpStatus.valueOf(ex.getStatusCode().value()), reason);
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, String>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        // Por ejemplo ?year=abc o ?date=no-es-fecha: es un error del cliente, no del servidor
+        return body(
+                HttpStatus.BAD_REQUEST,
+                "El valor del parametro '" + ex.getName() + "' no es valido."
+        );
     }
 
     @ExceptionHandler(RuntimeException.class)

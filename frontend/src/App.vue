@@ -80,6 +80,13 @@ function handleLogout() {
             <router-link v-if="isAuthenticated" to="/appointments" class="nav-item">
               Citas Medicas
             </router-link>
+            <router-link
+              v-if="hasAnyRole(['ADMIN', 'PROFESSIONAL'])"
+              to="/reports"
+              class="nav-item"
+            >
+              Reportes
+            </router-link>
           </nav>
         </div>
 

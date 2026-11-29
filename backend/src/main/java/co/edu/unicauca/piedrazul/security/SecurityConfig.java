@@ -47,6 +47,10 @@ public class SecurityConfig {
                         .requestMatchers(HttpMethod.PATCH, "/api/professionals/*/appointment-interval")
                         .hasRole("ADMIN")
 
+                        // Reportes estadisticos: solo medicos/terapistas y administradores
+                        .requestMatchers("/api/reports/**")
+                        .hasAnyRole("ADMIN", "PROFESSIONAL")
+
                         // Pacientes: cada paciente solo accede a su propio registro (/me)
                         .requestMatchers(HttpMethod.GET, "/api/patients/me")
                         .authenticated()
