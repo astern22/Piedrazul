@@ -1,7 +1,7 @@
 services:
   - type: web
     name: piedrazul-tercer-corte-api
-    branch: codex/tercer-corte
+    branch: entrega-tercer-corte
     runtime: docker
     plan: free
     region: ohio
@@ -33,7 +33,7 @@ services:
 
   - type: web
     name: piedrazul-tercer-corte-web
-    branch: codex/tercer-corte
+    branch: entrega-tercer-corte
     runtime: docker
     plan: free
     region: ohio
