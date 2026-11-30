@@ -1,6 +1,6 @@
 # Despliegue del tercer corte
 
-El Blueprint `render.yaml` crea dos servicios Docker vinculados a `codex/tercer-corte`. GitHub Actions ejecuta Maven, Vitest y Playwright. Render usa el modo After CI Checks Pass para promover revisiones con comprobaciones satisfactorias.
+El Blueprint `render.yaml` crea dos servicios Docker vinculados a `entrega-tercer-corte`. GitHub Actions ejecuta Maven, Vitest y Playwright. Render usa el modo After CI Checks Pass para promover revisiones con comprobaciones satisfactorias.
 
 ## Dependencias del entorno
 

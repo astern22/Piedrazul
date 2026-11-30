@@ -2,7 +2,7 @@ name: Test Suite CI
 
 on:
   push:
-    branches: [ develop, master, feat/pruebas, CI/CD, 'codex/tercer-corte' ]
+    branches: [ develop, master, feat/pruebas, CI/CD, 'entrega-tercer-corte' ]
   pull_request:
     branches: [ develop, master ]
 
