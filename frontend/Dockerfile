@@ -20,7 +20,12 @@ FROM nginx:stable-alpine AS production-stage
 
 COPY --from=build-stage /app/dist /usr/share/nginx/html
 
-COPY nginx.conf /etc/nginx/conf.d/default.conf
+# Origen de Keycloak permitido por la CSP (sin ruta). La imagen oficial procesa la
+# plantilla con envsubst al arrancar el contenedor.
+ARG VITE_KEYCLOAK_URL=http://localhost:8081
+ENV KEYCLOAK_ORIGIN=$VITE_KEYCLOAK_URL
+ENV BACKEND_ORIGIN=http://backend:8080
+COPY nginx.conf /etc/nginx/templates/default.conf.template
 
 EXPOSE 80
 

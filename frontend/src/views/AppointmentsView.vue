@@ -1,5 +1,5 @@
 <script setup>
-import { ref, computed, onMounted, watch } from "vue";
+import { ref, computed, nextTick, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
   appointmentService,
@@ -582,12 +582,17 @@ const cancellingAppointment = ref(null);
 const cancellationReason = ref("");
 const cancelError = ref("");
 const isCancelling = ref(false);
+const cancellationReasonInput = ref(null);
+let cancellationTrigger;
 
-function openCancelModal(item) {
+async function openCancelModal(item) {
+  cancellationTrigger = document.activeElement;
   cancellingAppointment.value = item;
   cancellationReason.value = "";
   cancelError.value = "";
   showCancelModal.value = true;
+  await nextTick();
+  cancellationReasonInput.value?.focus();
 }
 
 function closeCancelModal(force = false) {
@@ -596,6 +601,9 @@ function closeCancelModal(force = false) {
   cancellingAppointment.value = null;
   cancellationReason.value = "";
   cancelError.value = "";
+  const trigger = cancellationTrigger;
+  cancellationTrigger = null;
+  if (force !== true) nextTick(() => trigger?.focus());
 }
 
 async function confirmCancelAppointment() {
@@ -1207,10 +1215,11 @@ onMounted(async () => {
       v-if="showCancelModal"
       class="modal-overlay"
       @click.self="closeCancelModal"
+      @keydown.esc.stop.prevent="closeCancelModal()"
     >
-      <div class="modal-card">
+      <div class="modal-card" role="dialog" aria-modal="true" aria-labelledby="cancelDialogTitle">
         <div class="modal-header">
-          <h3>Cancelar Cita Médica</h3>
+          <h3 id="cancelDialogTitle">Cancelar Cita Médica</h3>
           <button
             @click="closeCancelModal"
             class="btn-close"
@@ -1236,22 +1245,26 @@ onMounted(async () => {
             </p>
           </div>
 
-          <p class="modal-instructions">
-            Para proceder con la cancelación de la cita, es <strong>obligatorio</strong> indicar el motivo de la cancelación.
+          <p id="cancelInstructions" class="modal-instructions">
+            La cita debe cancelarse con al menos dos días de anticipación. Indica el motivo de la cancelación.
           </p>
 
           <div class="form-group">
             <label for="cancellationReasonInput">Motivo de la cancelación *</label>
             <textarea
               id="cancellationReasonInput"
+              ref="cancellationReasonInput"
               v-model="cancellationReason"
               class="modal-textarea"
               rows="3"
               placeholder="Indica la razón por la cual no podrás asistir..."
               :disabled="isCancelling"
+              aria-required="true"
+              :aria-invalid="Boolean(cancelError)"
+              :aria-describedby="cancelError ? 'cancelInstructions cancelReasonError' : 'cancelInstructions'"
               @input="cancelError = ''"
             ></textarea>
-            <span v-if="cancelError" class="field-error">{{ cancelError }}</span>
+            <span v-if="cancelError" id="cancelReasonError" class="field-error" role="alert">{{ cancelError }}</span>
           </div>
         </div>
 
