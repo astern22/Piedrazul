@@ -160,6 +160,10 @@ ON appointments (
 WHERE status NOT IN ('CANCELLED', 'CANCELED', 'CANCELADA');
 
 -- Inserciones
+
+-- Parametros del sistema: ventana de agendamiento (semanas hacia adelante)
+INSERT INTO piedrazul.system_settings (booking_window_weeks)
+VALUES (4);
 INSERT INTO specialties (name)
 VALUES
 ('Medico'),

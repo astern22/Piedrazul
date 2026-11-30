@@ -148,6 +148,12 @@ public class ProfessionalService {
         }
 
         ProfessionalEntity professional = findById(id);
+        if (!Boolean.TRUE.equals(professional.getActive())) {
+            throw new IllegalArgumentException(
+                    "El profesional no se encuentra activo. No se puede modificar su configuracion."
+            );
+        }
+
         professional.setAppointmentIntervalMinutes(minutes);
 
         return repository.save(professional);

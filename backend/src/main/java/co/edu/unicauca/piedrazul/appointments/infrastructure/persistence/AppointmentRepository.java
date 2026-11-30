@@ -10,5 +10,8 @@ public interface AppointmentRepository extends JpaRepository<AppointmentEntity, 
     List<AppointmentEntity> findByProfessionalIdAndAppointmentDate(Long professionalId, LocalDate appointmentDate);
     List<AppointmentEntity> findByPatientId(Long patientId);
     List<AppointmentEntity> findByPatientIdOrderByAppointmentDateDescStartTimeDesc(Long patientId);
+
+    /** Citas entre dos fechas (inclusive); base de los reportes por mes. */
+    List<AppointmentEntity> findByAppointmentDateBetween(LocalDate startDate, LocalDate endDate);
 }
 

@@ -8,6 +8,7 @@ import co.edu.unicauca.piedrazul.appointments.application.AppointmentService;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentRequest;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.CancelAppointmentRequest;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
@@ -141,6 +142,20 @@ public class AppointmentController {
         return service.findAppointments(
                 professionalId,
                 date);
+    }
+
+    /**
+     * Listado para el personal (agendador, medico, administrador): citas con nombre y documento
+     * del paciente, ordenadas por hora. Se usa tanto para la tabla como para exportar a CSV.
+     * Los filtros son opcionales; por defecto no incluye las canceladas.
+     */
+    @GetMapping("/list")
+    public ResponseEntity<List<AppointmentListItemResponse>> list(
+            @RequestParam(required = false) Long professionalId,
+            @RequestParam(required = false) LocalDate date,
+            @RequestParam(defaultValue = "false") boolean includeCancelled) {
+
+        return ResponseEntity.ok(service.listAppointments(professionalId, date, includeCancelled));
     }
 
     private boolean isPatient(Authentication authentication) {

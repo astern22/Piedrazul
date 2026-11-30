@@ -4,11 +4,13 @@ import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.Appoint
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentHistoryItemResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
 import co.edu.unicauca.piedrazul.patients.application.PatientService;
 import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
 
 import org.springframework.cglib.core.Local;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -37,14 +39,17 @@ public class AppointmentService {
     private final AppointmentRepository repository;
     private final PatientService patientService;
     private final ProfessionalService professionalService;
+    private final BookingRulesService bookingRules;
 
     public AppointmentService(
             AppointmentRepository repository,
             PatientService patientService,
-            ProfessionalService professionalService) {
+            ProfessionalService professionalService,
+            BookingRulesService bookingRules) {
         this.repository = repository;
         this.patientService = patientService;
         this.professionalService = professionalService;
+        this.bookingRules = bookingRules;
     }
 
     public AppointmentEntity createAppointment(CreateAppointmentCommand command) {
@@ -53,6 +58,13 @@ public class AppointmentService {
             throw new IllegalArgumentException(
                     "No se puede agendar una cita en una fecha anterior a hoy.");
         }
+
+        // Profesional activo, fecha dentro de la ventana y franja real de su disponibilidad
+        bookingRules.validateBookable(
+                command.professionalId(),
+                command.appointmentDate(),
+                command.startTime(),
+                command.endTime());
 
         validateSlotAvailable(command);
 
@@ -112,6 +124,113 @@ public class AppointmentService {
     private ResponseStatusException slotUnavailable() {
         return new ResponseStatusException(HttpStatus.CONFLICT,
                 "El horario ya no está disponible. Por favor selecciona otra franja.");
+    }
+
+    /**
+     * Lista las citas con los datos del paciente y del profesional ya resueltos (nombre,
+     * documento, celular, especialidad), ordenadas por fecha y hora de inicio.
+     * Los filtros son opcionales; sin ellos devuelve todas las citas.
+     * Por defecto omite las canceladas.
+     */
+    public List<AppointmentListItemResponse> listAppointments(
+            Long professionalId,
+            LocalDate date,
+            boolean includeCancelled) {
+
+        List<AppointmentEntity> found;
+        if (professionalId != null && date != null) {
+            found = repository.findByProfessionalIdAndAppointmentDate(professionalId, date);
+        } else if (professionalId != null) {
+            found = repository.findByProfessionalId(professionalId);
+        } else if (date != null) {
+            found = repository.findByAppointmentDate(date);
+        } else {
+            found = repository.findAll();
+        }
+
+        List<AppointmentEntity> appointments = found.stream()
+                .filter(appointment -> includeCancelled || !isCancelled(appointment))
+                .sorted(java.util.Comparator
+                        .comparing(AppointmentEntity::getAppointmentDate)
+                        .thenComparing(AppointmentEntity::getStartTime))
+                .toList();
+
+        if (appointments.isEmpty()) {
+            return List.of();
+        }
+
+        Set<Long> patientIds = appointments.stream()
+                .map(AppointmentEntity::getPatientId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, PatientResponse> patients = new HashMap<>();
+        for (Long patientId : patientIds) {
+            try {
+                patients.put(patientId, patientService.findById(patientId));
+            } catch (RuntimeException ignored) {
+                // Paciente inexistente: la fila se muestra sin nombre ni documento
+            }
+        }
+
+        Set<Long> professionalIds = appointments.stream()
+                .map(AppointmentEntity::getProfessionalId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, ProfessionalEntity> professionals = new HashMap<>();
+        for (Long profId : professionalIds) {
+            try {
+                professionals.put(profId, professionalService.findById(profId));
+            } catch (RuntimeException ignored) {
+                // Profesional inexistente: se muestra con su id
+            }
+        }
+
+        Set<Long> userIds = professionals.values().stream()
+                .map(ProfessionalEntity::getUserId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Set<Long> specialtyIds = professionals.values().stream()
+                .map(ProfessionalEntity::getSpecialtyId)
+                .filter(Objects::nonNull)
+                .collect(Collectors.toSet());
+
+        Map<Long, String> fullNames = professionalService.findFullNamesByUserIds(userIds);
+        Map<Long, String> specialtyNames = professionalService.findSpecialtyNamesByIds(specialtyIds);
+
+        return appointments.stream().map(a -> {
+            PatientResponse patient = patients.get(a.getPatientId());
+            ProfessionalEntity professional = professionals.get(a.getProfessionalId());
+
+            String professionalName = "Profesional #" + a.getProfessionalId();
+            String specialtyName = null;
+            if (professional != null) {
+                if (professional.getUserId() != null && fullNames.containsKey(professional.getUserId())) {
+                    professionalName = fullNames.get(professional.getUserId());
+                }
+                if (professional.getSpecialtyId() != null
+                        && specialtyNames.containsKey(professional.getSpecialtyId())) {
+                    specialtyName = specialtyNames.get(professional.getSpecialtyId());
+                }
+            }
+
+            return new AppointmentListItemResponse(
+                    a.getId(),
+                    a.getPatientId(),
+                    patient != null ? patient.fullName() : null,
+                    patient != null ? patient.documentNumber() : null,
+                    patient != null ? patient.phone() : null,
+                    a.getProfessionalId(),
+                    professionalName,
+                    specialtyName,
+                    a.getAppointmentDate(),
+                    a.getStartTime(),
+                    a.getEndTime(),
+                    a.getStatus(),
+                    a.getCancellationReason());
+        }).toList();
     }
 
     public AppointmentEntity getAppointmentById(Long id) {

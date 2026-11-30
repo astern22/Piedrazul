@@ -12,6 +12,7 @@ import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -51,6 +52,9 @@ class AppointmentServiceTest {
 
     @Mock
     private ProfessionalService professionalService;
+
+    @Mock
+    private BookingRulesService bookingRules;
 
     @InjectMocks
     private AppointmentService service;

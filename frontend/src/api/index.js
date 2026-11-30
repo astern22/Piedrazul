@@ -6,6 +6,8 @@ import schedulingService from './scheduling.service.js'
 import professionalService from './professional.service.js'
 import patientService from './patient.service.js'
 import userService from './user.service.js'
+import settingsService from './settings.service.js'
+import reportService from './report.service.js'
 
 export {
   apiClient,
@@ -17,6 +19,8 @@ export {
   professionalService,
   patientService,
   userService,
+  settingsService,
+  reportService,
 }
 
 export default {
@@ -29,4 +33,6 @@ export default {
   professionals: professionalService,
   patients: patientService,
   users: userService,
+  settings: settingsService,
+  reports: reportService,
 }
