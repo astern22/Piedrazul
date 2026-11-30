@@ -199,6 +199,13 @@ public class ProfessionalService {
         return repository.findByActiveTrue();
     }
 
+    public boolean belongsToUser(Long professionalId, String username) {
+        return userRepository.findByUsername(username)
+                .flatMap(user -> repository.findByUserId(user.getId()))
+                .map(professional -> professional.getId().equals(professionalId))
+                .orElse(false);
+    }
+
     public ProfessionalEntity findById(Long id) {
         return repository.findById(id)
                 .orElseThrow(() ->

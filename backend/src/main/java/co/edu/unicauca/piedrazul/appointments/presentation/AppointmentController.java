@@ -12,6 +12,7 @@ import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListIt
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.CancelAppointmentRequest;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -77,6 +78,20 @@ public class AppointmentController {
             return ResponseEntity.ok(updatedAppointment);
         } else {
             return ResponseEntity.notFound().build();
+        }
+    }
+
+    @PatchMapping("/{id}/reschedule")
+    public ResponseEntity<?> rescheduleAppointment(@PathVariable Long id,
+            @Valid @RequestBody RescheduleAppointmentRequest request, Authentication authentication) {
+        boolean canManageAll = authentication.getAuthorities().stream().anyMatch(authority ->
+                "ROLE_ADMIN".equals(authority.getAuthority()) || "ROLE_SCHEDULER".equals(authority.getAuthority()));
+        try {
+            return ResponseEntity.ok(service.rescheduleAppointment(id, request, authentication.getName(), canManageAll));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", e.getReason()));
         }
     }
 

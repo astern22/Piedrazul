@@ -87,6 +87,8 @@ public class SecurityConfig {
                         .hasAnyRole("PATIENT", "ADMIN", "SCHEDULER")
                         .requestMatchers("/api/appointments/me/cancel/*")
                         .hasRole("PATIENT")
+                        .requestMatchers(HttpMethod.PATCH, "/api/appointments/*/reschedule")
+                        .hasAnyRole("ADMIN", "SCHEDULER", "PROFESSIONAL")
                         // Modificar o cancelar citas: solo administracion / agendadores
                         .requestMatchers(HttpMethod.PUT, "/api/appointments/**")
                         .hasAnyRole("ADMIN", "SCHEDULER")

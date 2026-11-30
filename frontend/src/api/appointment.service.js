@@ -102,6 +102,15 @@ export const appointmentService = {
     return response.data
   },
 
+  async reschedule(id, { appointmentDate, startTime, endTime }) {
+    const response = await apiClient.patch(`/api/appointments/${id}/reschedule`, {
+      appointmentDate,
+      startTime,
+      endTime,
+    })
+    return response.data
+  },
+
   /**
    * Elimina/Cancela una cita por su ID.
    * @param {number|string} id - ID de la cita a eliminar

@@ -576,6 +576,90 @@ async function handleDelete(id) {
   }
 }
 
+const appointmentToReschedule = ref(null);
+const newAppointmentDate = ref("");
+const rescheduleDateInput = ref(null);
+const rescheduleSlots = ref([]);
+const selectedRescheduleSlot = ref(null);
+const rescheduleError = ref("");
+const loadingRescheduleSlots = ref(false);
+const savingReschedule = ref(false);
+const rescheduleSlotRefresh = ref(0);
+let rescheduleTrigger;
+
+function canReschedule(item) {
+  return (canManage.value || isDoctor.value || isProfessional.value)
+    && ["SCHEDULED", "PROGRAMADA"].includes(item.status?.toUpperCase());
+}
+
+async function openReschedule(item, event) {
+  rescheduleTrigger = event.currentTarget;
+  appointmentToReschedule.value = item;
+  rescheduleError.value = "";
+  newAppointmentDate.value = "";
+  await nextTick();
+  rescheduleDateInput.value?.focus();
+}
+
+function closeReschedule() {
+  if (savingReschedule.value) return;
+  appointmentToReschedule.value = null;
+  nextTick(() => rescheduleTrigger?.focus());
+}
+
+watch([appointmentToReschedule, newAppointmentDate, rescheduleSlotRefresh],
+  async ([appointment, date], previous, onCleanup) => {
+    rescheduleSlots.value = [];
+    selectedRescheduleSlot.value = null;
+    loadingRescheduleSlots.value = false;
+    if (date !== previous?.[1]) rescheduleError.value = "";
+    if (!appointment || !date || date < todayStr.value) return;
+
+    let current = true;
+    onCleanup(() => { current = false; });
+    loadingRescheduleSlots.value = true;
+    try {
+      const slots = await schedulingService.getAvailableSlots(appointment.professionalId, date);
+      if (current) rescheduleSlots.value = slots;
+    } catch (error) {
+      if (current) rescheduleError.value = error.message || "No se pudieron cargar los horarios.";
+    } finally {
+      if (current) loadingRescheduleSlots.value = false;
+    }
+  },
+);
+
+async function submitReschedule() {
+  if (savingReschedule.value) return;
+  const date = newAppointmentDate.value;
+  if (!date || date < todayStr.value) {
+    rescheduleError.value = "Selecciona una fecha igual o posterior a hoy.";
+    return;
+  }
+  const slot = selectedRescheduleSlot.value;
+  if (!slot) {
+    rescheduleError.value = "Selecciona un horario disponible.";
+    return;
+  }
+  savingReschedule.value = true;
+  rescheduleError.value = "";
+  try {
+    const id = appointmentToReschedule.value.id;
+    await appointmentService.reschedule(id, { appointmentDate: date, ...slot });
+    appointmentToReschedule.value = null;
+    successMessage.value = `Cita #${id} reagendada correctamente para el ${date} a las ${formatTime(slot.startTime)}.`;
+    if (isFiltered.value) await handleSearch();
+    else await fetchAppointments();
+    await nextTick();
+    rescheduleTrigger?.focus();
+  } catch (error) {
+    rescheduleError.value = error.response?.data?.message || error.message || "No se pudo reagendar la cita.";
+    if (error.response?.status === 409) rescheduleSlotRefresh.value++;
+  } finally {
+    savingReschedule.value = false;
+  }
+}
+
 // Estado modal de cancelacion (paciente)
 const showCancelModal = ref(false);
 const cancellingAppointment = ref(null);
@@ -1187,6 +1271,14 @@ onMounted(async () => {
 
               <td style="text-align: right">
                 <button
+                  v-if="canReschedule(item)"
+                  type="button"
+                  class="btn btn-outline btn-reschedule"
+                  @click="openReschedule(item, $event)"
+                >
+                  Reagendar
+                </button>
+                <button
                   v-if="canManage && !isAppointmentCancelled(item.status)"
                   @click="handleDelete(item.id)"
                   class="btn-danger-sm"
@@ -1202,12 +1294,59 @@ onMounted(async () => {
                 >
                   Cancelar mi cita
                 </button>
-                <span v-else class="text-muted-xs">—</span>
+                <span v-else-if="!canReschedule(item)" class="text-muted-xs">—</span>
               </td>
             </tr>
           </tbody>
         </table>
       </div>
+    </div>
+
+    <div
+      v-if="appointmentToReschedule"
+      class="modal-overlay"
+      @click.self="closeReschedule"
+      @keydown.esc.stop.prevent="closeReschedule"
+    >
+      <form class="modal-card" role="dialog" aria-modal="true" aria-labelledby="rescheduleTitle"
+        novalidate @submit.prevent="submitReschedule">
+        <div class="modal-header">
+          <h3 id="rescheduleTitle">Reagendar cita médica</h3>
+          <button type="button" class="btn-close" aria-label="Cerrar" :disabled="savingReschedule"
+            @click="closeReschedule">&times;</button>
+        </div>
+        <div class="modal-body">
+          <div class="modal-appointment-summary">
+            <p><strong>Cita #{{ appointmentToReschedule.id }}</strong></p>
+            <p>{{ professionalDisplay(appointmentToReschedule) }}</p>
+            <p>Horario actual: {{ appointmentToReschedule.appointmentDate }},
+              {{ formatTime(appointmentToReschedule.startTime) }} – {{ formatTime(appointmentToReschedule.endTime) }}</p>
+          </div>
+          <div class="form-group">
+            <label for="rescheduleDate">Nueva fecha</label>
+            <input id="rescheduleDate" ref="rescheduleDateInput" v-model="newAppointmentDate"
+              type="date" required :min="todayStr" :disabled="savingReschedule" />
+          </div>
+          <div v-if="loadingRescheduleSlots" role="status">Buscando horarios disponibles…</div>
+          <fieldset v-else-if="rescheduleSlots.length" class="reschedule-slots" :disabled="savingReschedule">
+            <legend>Horarios disponibles</legend>
+            <label v-for="slot in rescheduleSlots" :key="slot.startTime" class="reschedule-slot">
+              <input v-model="selectedRescheduleSlot" type="radio" name="rescheduleSlot" :value="slot" />
+              {{ formatTime(slot.startTime) }} – {{ formatTime(slot.endTime) }}
+            </label>
+          </fieldset>
+          <p v-else-if="newAppointmentDate && newAppointmentDate >= todayStr && !rescheduleError" role="status">
+            No hay horarios disponibles para esta fecha.
+          </p>
+          <p v-if="rescheduleError" class="field-error" role="alert">{{ rescheduleError }}</p>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-outline" :disabled="savingReschedule" @click="closeReschedule">Volver</button>
+          <button type="submit" class="btn btn-primary" :disabled="savingReschedule">
+            {{ savingReschedule ? "Guardando…" : "Confirmar reagendamiento" }}
+          </button>
+        </div>
+      </form>
     </div>
 
     <!-- Modal para Cancelar Cita (Paciente) -->
@@ -1292,6 +1431,35 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.btn-reschedule {
+  margin-right: 0.35rem;
+  padding: 0.35rem 0.65rem;
+}
+
+.reschedule-slots {
+  border: 0;
+  padding: 0;
+  margin: 0.75rem 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.reschedule-slots legend {
+  font-weight: 600;
+  margin-bottom: 0.4rem;
+}
+
+.reschedule-slot {
+  display: flex;
+  gap: 0.35rem;
+  align-items: center;
+  padding: 0.35rem 0.6rem;
+  border: 1px solid #dbe4f0;
+  border-radius: 0.5rem;
+  cursor: pointer;
+}
+
 .view-container {
   max-width: 1100px;
   margin: 0 auto;
