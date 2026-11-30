@@ -40,6 +40,11 @@
 			<groupId>org.springframework.boot</groupId>
 			<artifactId>spring-boot-starter-security</artifactId>
 		</dependency>
+		<!-- Estado de salud del backend (/actuator/health) para monitoreo -->
+		<dependency>
+			<groupId>org.springframework.boot</groupId>
+			<artifactId>spring-boot-starter-actuator</artifactId>
+		</dependency>
 		<!-- Valida los JWT emitidos por Keycloak (resource server OAuth2) -->
 		<dependency>
 			<groupId>org.springframework.boot</groupId>

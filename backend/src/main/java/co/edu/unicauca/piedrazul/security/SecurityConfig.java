@@ -27,6 +27,9 @@ public class SecurityConfig {
                 .csrf(csrf -> csrf.disable())
                 .sessionManagement(session -> session.sessionCreationPolicy(SessionCreationPolicy.STATELESS))
                 .authorizeHttpRequests(auth -> auth
+                        // Estado de salud para monitoreo externo (no expone detalles)
+                        .requestMatchers("/actuator/health", "/actuator/health/**")
+                        .permitAll()
                         // Registro de pacientes (el login lo hace Keycloak)
                         .requestMatchers(
                                 "/auth/**")
@@ -44,7 +47,26 @@ public class SecurityConfig {
                         .hasRole("ADMIN")
                         .requestMatchers(HttpMethod.PATCH, "/api/availability/**")
                         .hasRole("ADMIN")
-                        .requestMatchers(HttpMethod.PATCH, "/api/professionals/*/appointment-interval")
+                        .requestMatchers(HttpMethod.PATCH, "/api/professionals/**")
+                        .hasRole("ADMIN")
+                        // Alta de profesionales y especialidades (incluye /register, que crea
+                        // cuentas PROFESSIONAL en Keycloak): solo el administrador
+                        .requestMatchers(HttpMethod.POST, "/api/professionals/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/specialties/**")
+                        .hasRole("ADMIN")
+                        // Defensa en profundidad: cualquier otra escritura sobre catalogos y
+                        // parametros tambien queda reservada al administrador
+                        .requestMatchers(HttpMethod.PUT,
+                                "/api/professionals/**", "/api/specialties/**", "/api/availability/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.DELETE,
+                                "/api/professionals/**", "/api/specialties/**", "/api/availability/**",
+                                "/api/settings/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.PATCH, "/api/specialties/**", "/api/settings/**")
+                        .hasRole("ADMIN")
+                        .requestMatchers(HttpMethod.POST, "/api/settings/**")
                         .hasRole("ADMIN")
 
                         // Reportes estadisticos: solo medicos/terapistas y administradores

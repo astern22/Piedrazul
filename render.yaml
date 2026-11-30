@@ -1,0 +1,54 @@
+services:
+  - type: web
+    name: piedrazul-tercer-corte-api
+    branch: entrega-tercer-corte
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerContext: ./backend
+    dockerfilePath: ./backend/Dockerfile
+    autoDeployTrigger: checksPass
+    healthCheckPath: /actuator/health
+    envVars:
+      - key: PORT
+        value: "8080"
+      - key: SPRING_DATASOURCE_URL
+        sync: false
+      - key: SPRING_DATASOURCE_USERNAME
+        sync: false
+      - key: SPRING_DATASOURCE_PASSWORD
+        sync: false
+      - key: KEYCLOAK_ISSUER_URI
+        sync: false
+      - key: KEYCLOAK_JWK_SET_URI
+        sync: false
+      - key: KEYCLOAK_ADMIN_URL
+        sync: false
+      - key: KEYCLOAK_REALM
+        value: piedrazul
+      - key: KEYCLOAK_ADMIN_CLIENT_ID
+        value: piedrazul-backend
+      - key: KEYCLOAK_ADMIN_CLIENT_SECRET
+        sync: false
+
+  - type: web
+    name: piedrazul-tercer-corte-web
+    branch: entrega-tercer-corte
+    runtime: docker
+    plan: free
+    region: ohio
+    dockerContext: ./frontend
+    dockerfilePath: ./frontend/Dockerfile
+    autoDeployTrigger: checksPass
+    healthCheckPath: /
+    envVars:
+      - key: PORT
+        value: "80"
+      - key: BACKEND_ORIGIN
+        sync: false
+      - key: VITE_KEYCLOAK_URL
+        sync: false
+      - key: VITE_KEYCLOAK_REALM
+        value: piedrazul
+      - key: VITE_KEYCLOAK_CLIENT_ID
+        value: piedrazul-frontend

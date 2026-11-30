@@ -49,7 +49,7 @@ const router = createRouter({
       component: SpecialtiesView,
       meta: {
         requiresAuth: true,
-        roles: ['ADMIN', 'SCHEDULER'],
+        roles: ['ADMIN'],
         title: 'Especialidades - Piedrazul',
       },
     },
@@ -59,7 +59,7 @@ const router = createRouter({
       component: ProfessionalsView,
       meta: {
         requiresAuth: true,
-        roles: ['ADMIN', 'SCHEDULER'],
+        roles: ['ADMIN'],
         title: 'Profesionales - Piedrazul',
       },
     },

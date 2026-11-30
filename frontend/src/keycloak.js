@@ -13,10 +13,17 @@ const keycloak = new Keycloak({
 let initPromise = null
 
 /**
+ * La autenticacion simulada solo existe en el servidor de desarrollo de Vite y cuando se
+ * habilita de forma explicita (Playwright). En el build de produccion DEV es false.
+ */
+const E2E_AUTH_ENABLED =
+  import.meta.env.DEV === true && import.meta.env.VITE_E2E_AUTH === 'true'
+
+/**
  * Detecta si la aplicacion esta ejecutandose en modo pruebas E2E o simulacion offline.
  */
 export function isE2EMode() {
-  if (typeof window === 'undefined') return false
+  if (!E2E_AUTH_ENABLED || typeof window === 'undefined') return false
   if (window.__E2E_AUTH__ === true) return true
   try {
     if (window.localStorage && window.localStorage.getItem('piedrazul_e2e_auth') === 'true') return true
@@ -31,6 +38,7 @@ export function isE2EMode() {
  * Configura la instancia de Keycloak con una sesion simulada para pruebas.
  */
 export function setMockAuthenticated(role = 'PATIENT') {
+  if (!E2E_AUTH_ENABLED) return
   keycloak.authenticated = true
   keycloak.token = 'mock-jwt-token-e2e'
   keycloak.tokenParsed = {
