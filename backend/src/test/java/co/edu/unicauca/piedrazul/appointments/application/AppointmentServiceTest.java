@@ -89,7 +89,7 @@ class AppointmentServiceTest {
         assertEquals(request.endTime(), result.getEndTime());
         assertEquals(10L, result.getPatientId());
         assertEquals(20L, result.getProfessionalId());
-        assertEquals("SCHEDULED", result.getStatus());
+        assertEquals("RESCHEDULED", result.getStatus());
         verify(bookingRules).validateBookable(20L, date, request.startTime(), request.endTime());
     }
 
