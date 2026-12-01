@@ -277,12 +277,13 @@ class AppointmentControllerTest {
                 existing.setId(1L);
 
                 when(appointmentService.getAppointmentById(1L)).thenReturn(existing);
-                doNothing().when(appointmentService).deleteAppointment(1L);
+                when(appointmentService.cancelAppointment(existing)).thenReturn(existing);
 
                 mockMvc.perform(delete("/api/appointments/1"))
                                 .andExpect(status().isNoContent());
 
-                verify(appointmentService).deleteAppointment(1L);
+                verify(appointmentService).cancelAppointment(existing);
+                verify(appointmentService, never()).deleteAppointment(anyLong());
         }
 
         @Test
@@ -292,6 +293,7 @@ class AppointmentControllerTest {
                 mockMvc.perform(delete("/api/appointments/99"))
                                 .andExpect(status().isNotFound());
 
+                verify(appointmentService, never()).cancelAppointment(any());
                 verify(appointmentService, never()).deleteAppointment(99L);
         }
 

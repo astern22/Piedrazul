@@ -1,0 +1,11 @@
+services:
+  db:
+    ports: !reset []
+  backend:
+    ports: !override ["127.0.0.1:18080:8080"]
+  frontend:
+    ports: !override ["127.0.0.1:13000:80"]
+  keycloak:
+    ports: !override ["127.0.0.1:18081:8080"]
+    volumes:
+      - ./test-results/tercer-corte/realm-local.json:/opt/keycloak/data/import/piedrazul-realm.json:ro

@@ -10,6 +10,7 @@ import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserRepository
 import co.edu.unicauca.piedrazul.patients.application.PatientService;
 import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
 import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
@@ -71,6 +72,45 @@ class AppointmentServiceTest {
         sampleEntity.setStartTime(LocalTime.of(9, 0));
         sampleEntity.setEndTime(LocalTime.of(10, 0));
         sampleEntity.setStatus("SCHEDULED");
+    }
+
+    @Test
+    void reschedulingKeepsPatientProfessionalAndStatus() {
+        LocalDate date = LocalDate.now().plusDays(3);
+        var request = new RescheduleAppointmentRequest(date, LocalTime.of(10, 0), LocalTime.of(10, 30));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(sampleEntity));
+        when(professionalService.belongsToUser(20L, "medico")).thenReturn(true);
+        when(repository.saveAndFlush(sampleEntity)).thenReturn(sampleEntity);
+
+        AppointmentEntity result = service.rescheduleAppointment(1L, request, "medico", false);
+
+        assertEquals(date, result.getAppointmentDate());
+        assertEquals(request.startTime(), result.getStartTime());
+        assertEquals(request.endTime(), result.getEndTime());
+        assertEquals(10L, result.getPatientId());
+        assertEquals(20L, result.getProfessionalId());
+        assertEquals("RESCHEDULED", result.getStatus());
+        verify(bookingRules).validateBookable(20L, date, request.startTime(), request.endTime());
+    }
+
+    @Test
+    void reschedulingRejectsAnOccupiedSlotWithoutChangingTheAppointment() {
+        LocalDate date = LocalDate.now().plusDays(3);
+        var request = new RescheduleAppointmentRequest(date, LocalTime.of(10, 0), LocalTime.of(10, 30));
+        var occupied = new AppointmentEntity();
+        occupied.setId(2L);
+        occupied.setStartTime(request.startTime());
+        occupied.setEndTime(request.endTime());
+        occupied.setStatus("SCHEDULED");
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(sampleEntity));
+        when(repository.findByProfessionalIdAndAppointmentDate(20L, date)).thenReturn(List.of(occupied));
+
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.rescheduleAppointment(1L, request, "agendador", true));
+
+        assertEquals(409, error.getStatusCode().value());
+        assertNotEquals(date, sampleEntity.getAppointmentDate());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test

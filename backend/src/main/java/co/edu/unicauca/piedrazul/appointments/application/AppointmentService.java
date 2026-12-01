@@ -6,6 +6,7 @@ import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppoint
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentHistoryItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 import co.edu.unicauca.piedrazul.patients.application.PatientService;
 import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
@@ -18,6 +19,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.server.ResponseStatusException;
 
 import org.slf4j.*;
@@ -59,14 +61,15 @@ public class AppointmentService {
                     "No se puede agendar una cita en una fecha anterior a hoy.");
         }
 
-        // Profesional activo, fecha dentro de la ventana y franja real de su disponibilidad
+        // Profesional activo, fecha dentro de la ventana y franja real de su
+        // disponibilidad
         bookingRules.validateBookable(
                 command.professionalId(),
                 command.appointmentDate(),
                 command.startTime(),
                 command.endTime());
 
-        validateSlotAvailable(command);
+        validateSlotAvailable(command, null);
 
         AppointmentEntity appointment = new AppointmentEntity();
 
@@ -100,11 +103,12 @@ public class AppointmentService {
      * Rechaza la cita si el profesional ya tiene otra cita (no cancelada)
      * que se cruza con el horario solicitado en esa fecha.
      */
-    private void validateSlotAvailable(CreateAppointmentCommand command) {
+    private void validateSlotAvailable(CreateAppointmentCommand command, Long excludedAppointmentId) {
         boolean overlaps = repository
                 .findByProfessionalIdAndAppointmentDate(command.professionalId(), command.appointmentDate())
                 .stream()
                 .filter(existing -> !isCancelled(existing))
+                .filter(existing -> excludedAppointmentId == null || !excludedAppointmentId.equals(existing.getId()))
                 .anyMatch(existing -> command.startTime().isBefore(existing.getEndTime())
                         && command.endTime().isAfter(existing.getStartTime()));
 
@@ -127,7 +131,8 @@ public class AppointmentService {
     }
 
     /**
-     * Lista las citas con los datos del paciente y del profesional ya resueltos (nombre,
+     * Lista las citas con los datos del paciente y del profesional ya resueltos
+     * (nombre,
      * documento, celular, especialidad), ordenadas por fecha y hora de inicio.
      * Los filtros son opcionales; sin ellos devuelve todas las citas.
      * Por defecto omite las canceladas.
@@ -247,6 +252,40 @@ public class AppointmentService {
 
     public AppointmentEntity updateAppointment(AppointmentEntity appointment) {
         return repository.save(appointment);
+    }
+
+    @Transactional
+    public AppointmentEntity rescheduleAppointment(
+            Long id, RescheduleAppointmentRequest request, String username, boolean canManageAll) {
+        AppointmentEntity appointment = repository.findByIdForUpdate(id)
+                .orElseThrow(() -> new ResponseStatusException(HttpStatus.NOT_FOUND, "La cita no existe."));
+
+        if (!canManageAll && !professionalService.belongsToUser(appointment.getProfessionalId(), username)) {
+            throw new ResponseStatusException(HttpStatus.FORBIDDEN, "Solo puedes reagendar tus propias citas.");
+        }
+        if (!"SCHEDULED".equalsIgnoreCase(appointment.getStatus())
+                && !"PROGRAMADA".equalsIgnoreCase(appointment.getStatus())) {
+            throw new ResponseStatusException(HttpStatus.CONFLICT, "Solo se pueden reagendar citas programadas.");
+        }
+        if (request.appointmentDate().isBefore(LocalDate.now())) {
+            throw new IllegalArgumentException("La fecha nueva no puede ser anterior a hoy.");
+        }
+
+        bookingRules.validateBookable(appointment.getProfessionalId(), request.appointmentDate(),
+                request.startTime(), request.endTime());
+        validateSlotAvailable(new CreateAppointmentCommand(appointment.getPatientId(),
+                appointment.getProfessionalId(), request.appointmentDate(), request.startTime(),
+                request.endTime()), id);
+
+        appointment.setAppointmentDate(request.appointmentDate());
+        appointment.setStartTime(request.startTime());
+        appointment.setEndTime(request.endTime());
+        appointment.setStatus("RESCHEDULED");
+        try {
+            return repository.saveAndFlush(appointment);
+        } catch (DataIntegrityViolationException e) {
+            throw slotUnavailable();
+        }
     }
 
     public void deleteAppointment(Long id) {
@@ -409,6 +448,6 @@ public class AppointmentService {
 
     public AppointmentEntity cancelAppointment(
             AppointmentEntity appointment) {
-        return cancelAppointment(appointment, null);
+        return cancelAppointment(appointment, "Cancelada por la administracion de Piedra Azul");
     }
 }
