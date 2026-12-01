@@ -84,10 +84,12 @@ public class AppointmentController {
     @PatchMapping("/{id}/reschedule")
     public ResponseEntity<?> rescheduleAppointment(@PathVariable Long id,
             @Valid @RequestBody RescheduleAppointmentRequest request, Authentication authentication) {
-        boolean canManageAll = authentication.getAuthorities().stream().anyMatch(authority ->
-                "ROLE_ADMIN".equals(authority.getAuthority()) || "ROLE_SCHEDULER".equals(authority.getAuthority()));
+        boolean canManageAll = authentication.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())
+                        || "ROLE_SCHEDULER".equals(authority.getAuthority()));
         try {
-            return ResponseEntity.ok(service.rescheduleAppointment(id, request, authentication.getName(), canManageAll));
+            return ResponseEntity
+                    .ok(service.rescheduleAppointment(id, request, authentication.getName(), canManageAll));
         } catch (IllegalArgumentException e) {
             return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         } catch (org.springframework.web.server.ResponseStatusException e) {
@@ -142,7 +144,7 @@ public class AppointmentController {
     public ResponseEntity<Void> deleteAppointment(@PathVariable Long id) {
         AppointmentEntity existingAppointment = service.getAppointmentById(id);
         if (existingAppointment != null) {
-            service.deleteAppointment(id);
+            service.cancelAppointment(existingAppointment);
             return ResponseEntity.noContent().build();
         } else {
             return ResponseEntity.notFound().build();
@@ -160,8 +162,10 @@ public class AppointmentController {
     }
 
     /**
-     * Listado para el personal (agendador, medico, administrador): citas con nombre y documento
-     * del paciente, ordenadas por hora. Se usa tanto para la tabla como para exportar a CSV.
+     * Listado para el personal (agendador, medico, administrador): citas con nombre
+     * y documento
+     * del paciente, ordenadas por hora. Se usa tanto para la tabla como para
+     * exportar a CSV.
      * Los filtros son opcionales; por defecto no incluye las canceladas.
      */
     @GetMapping("/list")
@@ -178,7 +182,7 @@ public class AppointmentController {
                 .anyMatch(a -> "ROLE_PATIENT".equals(a.getAuthority()));
     }
 
-    @RequestMapping(value = "/me/cancel/{id}", method = {RequestMethod.DELETE, RequestMethod.POST, RequestMethod.PUT})
+    @RequestMapping(value = "/me/cancel/{id}", method = { RequestMethod.DELETE, RequestMethod.POST, RequestMethod.PUT })
     public ResponseEntity<?> cancelAppointmentById(
             @PathVariable Long id,
             @RequestBody(required = false) CancelAppointmentRequest body,

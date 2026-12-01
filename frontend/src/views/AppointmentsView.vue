@@ -186,6 +186,7 @@ function formatStatus(status) {
   const s = String(status || "").toUpperCase();
   if (s === "SCHEDULED") return "PROGRAMADA";
   if (s === "COMPLETED") return "ATENDIDA";
+  if (s === "RESCHEDULED") return "REAGENDADA";
   if (s === "CANCELLED" || s === "CANCELED" || s === "CANCELADA")
     return "CANCELADA";
   return status;
@@ -1269,7 +1270,7 @@ onMounted(async () => {
                 </div>
               </td>
 
-              <td style="text-align: right">
+              <td style="text-align: right" id="td-button">
                 <button
                   v-if="canReschedule(item)"
                   type="button"
@@ -1433,7 +1434,9 @@ onMounted(async () => {
 <style scoped>
 .btn-reschedule {
   margin-right: 0.35rem;
-  padding: 0.35rem 0.65rem;
+  padding: 0.35rem 0.75rem !important;
+  border-radius: 6px;
+  font-size: 0.8rem !important;
 }
 
 .reschedule-slots {
@@ -1842,9 +1845,13 @@ onMounted(async () => {
 }
 
 .data-table td {
-  padding: 0.85rem 1rem;
+  padding: 0.85rem 0.85rem;
   border-bottom: 1px solid #f1f5f9;
   font-size: 0.9rem;
+}
+
+#td-button {
+  width: 100%;
 }
 
 .cell-id {

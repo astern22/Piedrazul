@@ -61,7 +61,8 @@ public class AppointmentService {
                     "No se puede agendar una cita en una fecha anterior a hoy.");
         }
 
-        // Profesional activo, fecha dentro de la ventana y franja real de su disponibilidad
+        // Profesional activo, fecha dentro de la ventana y franja real de su
+        // disponibilidad
         bookingRules.validateBookable(
                 command.professionalId(),
                 command.appointmentDate(),
@@ -130,7 +131,8 @@ public class AppointmentService {
     }
 
     /**
-     * Lista las citas con los datos del paciente y del profesional ya resueltos (nombre,
+     * Lista las citas con los datos del paciente y del profesional ya resueltos
+     * (nombre,
      * documento, celular, especialidad), ordenadas por fecha y hora de inicio.
      * Los filtros son opcionales; sin ellos devuelve todas las citas.
      * Por defecto omite las canceladas.
@@ -278,6 +280,7 @@ public class AppointmentService {
         appointment.setAppointmentDate(request.appointmentDate());
         appointment.setStartTime(request.startTime());
         appointment.setEndTime(request.endTime());
+        appointment.setStatus("RESCHEDULED");
         try {
             return repository.saveAndFlush(appointment);
         } catch (DataIntegrityViolationException e) {
@@ -445,6 +448,6 @@ public class AppointmentService {
 
     public AppointmentEntity cancelAppointment(
             AppointmentEntity appointment) {
-        return cancelAppointment(appointment, null);
+        return cancelAppointment(appointment, "Cancelada por la administracion de Piedra Azul");
     }
 }
