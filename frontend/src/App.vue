@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import { useAuth } from '@/composables/useAuth'
 
 const router = useRouter()
-const { user, isAuthenticated, canManage, canManagePatients, hasAnyRole, logout } = useAuth()
+const { user, isAuthenticated, canManagePatients, hasAnyRole, logout } = useAuth()
 const MIN_SCALE = 0.8
 const MAX_SCALE = 1.6
 const SCALE_STEP = 0.1
@@ -61,10 +61,10 @@ function handleLogout() {
             >
               Pacientes
             </router-link>
-            <router-link v-if="canManage" to="/specialties" class="nav-item">
+            <router-link v-if="hasAnyRole(['ADMIN'])" to="/specialties" class="nav-item">
               Especialidades
             </router-link>
-            <router-link v-if="canManage" to="/professionals" class="nav-item">
+            <router-link v-if="hasAnyRole(['ADMIN'])" to="/professionals" class="nav-item">
               Profesionales
             </router-link>
             <router-link v-if="hasAnyRole(['ADMIN'])" to="/users" class="nav-item">

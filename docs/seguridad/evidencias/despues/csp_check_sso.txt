@@ -1,0 +1,5 @@
+# 2026-11-30T04:53:07Z (UTC) - Chrome headless + servidor Python que emula las add_header (NO es Nginx)
+## CSP local previa (extracto: X-Frame-Options DENY, script-src 'self', frame-ancestors 'none')
+iframe silent-check-sso => BLOQUEADO (sin mensaje en 3 s)
+## nginx.conf corregido
+iframe silent-check-sso => mensaje recibido

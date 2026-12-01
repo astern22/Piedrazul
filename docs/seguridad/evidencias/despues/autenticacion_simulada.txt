@@ -1,0 +1,11 @@
+# 2026-11-30T04:53:40Z (UTC)
+# Arnes aislado en Node sobre c951775 + las mismas ediciones logicas aplicadas a la carpeta local
+# (copia equivalente, sin los comentarios; no es el archivo local ni una prueba en navegador).
+$ node auth.mjs <copia corregida>
+produccion ?e2e=true => sesionSimulada=false
+produccion localStorage => sesionSimulada=false
+produccion window.__E2E_AUTH__ => sesionSimulada=false
+produccion con VITE_E2E_AUTH=true => sesionSimulada=false
+desarrollo sin habilitar, ?e2e=true => sesionSimulada=false
+pruebas habilitadas (DEV + VITE_E2E_AUTH), ?e2e=true => sesionSimulada=true
+produccion login() falla => sesionSimulada=false redirige=[] flagGuardado=false mensaje="No fue posible conectar con el servicio de autenticacion. Intenta de nuevo mas tarde."

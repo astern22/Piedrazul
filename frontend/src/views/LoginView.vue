@@ -15,7 +15,8 @@ const errorMessage = ref('')
 /**
  * El inicio de sesion lo gestiona Keycloak: se redirige a su formulario y, al volver,
  * el usuario llega a la ruta que intentaba abrir (o a /appointments).
- * En entorno de prueba o si Keycloak no responde, conmuta a sesion simulada de respaldo.
+ * Si Keycloak no responde se informa el error: nunca se crea una sesion de respaldo.
+ * (La sesion simulada solo existe en pruebas controladas, ver keycloak.js.)
  */
 async function handleLogin() {
   errorMessage.value = ''
@@ -37,19 +38,9 @@ async function handleLogin() {
       redirectUri: window.location.origin + redirectPath,
     })
   } catch (error) {
-    // Si Keycloak externo está apagado o falla, permitir acceso en modo demostración/E2E
-    console.warn('Servidor Keycloak no disponible, activando sesion de respaldo:', error)
-    if (typeof window !== 'undefined') {
-      window.__E2E_AUTH__ = true
-      try {
-        window.localStorage.setItem('piedrazul_e2e_auth', 'true')
-        window.sessionStorage.setItem('piedrazul_e2e_auth', 'true')
-        document.cookie = 'piedrazul_e2e_auth=true; path=/'
-      } catch (e) {}
-    }
-    setMockAuthenticated('PATIENT')
-    if (typeof syncState === 'function') syncState()
-    await router.push(redirectPath)
+    console.warn('No se pudo iniciar sesion con Keycloak:', error)
+    errorMessage.value =
+      'No fue posible conectar con el servicio de autenticacion. Intenta de nuevo mas tarde.'
   } finally {
     isLoading.value = false
   }

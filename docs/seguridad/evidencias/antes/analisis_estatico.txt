@@ -1,0 +1,15 @@
+# ANALISIS ESTATICO del commit c951775. No son respuestas HTTP ni resultados de ZAP.
+
+## Roles: SecurityConfig.java
+Unica regla sobre profesionales:
+  .requestMatchers(HttpMethod.PATCH, "/api/professionals/*/appointment-interval").hasRole("ADMIN")
+No hay regla para POST /api/professionals, /api/professionals/register ni /api/specialties:
+caen en .anyRequest().authenticated()
+grep @PreAuthorize|@Secured|@EnableMethodSecurity en backend/src/main/java => sin resultados
+
+## Cabeceras: frontend/nginx.conf
+grep -c add_header => 0 (sin CSP, X-Frame-Options, X-Content-Type-Options, Referrer-Policy)
+
+## Logging: application.properties
+logging.level.org.springframework.security=DEBUG
+spring.jpa.show-sql=true

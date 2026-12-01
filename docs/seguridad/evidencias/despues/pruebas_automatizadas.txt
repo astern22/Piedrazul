@@ -1,0 +1,6 @@
+# Intento en el entorno de trabajo (copia de c951775, sin dependencias). NINGUNA PRUEBA SE EJECUTO.
+$ mvn -o -B test -Dtest=SecurityConfigAccessTest
+[ERROR] Some problems were encountered while processing the POMs:
+[ERROR] The build could not read 1 project
+$ npm test
+sh: 1: vitest: not found

@@ -1,0 +1,10 @@
+# 2026-11-30T04:52:14Z (UTC) - commit c951775
+# Arnes aislado en Node: keycloak.js y handleLogin reales, con dobles de keycloak-js, router y Vite.
+$ node auth.mjs <copia c951775>
+produccion ?e2e=true => sesionSimulada=true
+produccion localStorage => sesionSimulada=true
+produccion window.__E2E_AUTH__ => sesionSimulada=true
+produccion con VITE_E2E_AUTH=true => sesionSimulada=true
+desarrollo sin habilitar, ?e2e=true => sesionSimulada=true
+pruebas habilitadas (DEV + VITE_E2E_AUTH), ?e2e=true => sesionSimulada=true
+produccion login() falla => sesionSimulada=true redirige=["/appointments"] flagGuardado=true mensaje=""
