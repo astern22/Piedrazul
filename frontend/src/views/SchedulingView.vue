@@ -1,4 +1,5 @@
 <script setup>
+import { MAX_NOTICE_HOURS, MIN_NOTICE_HOURS, validateNoticeHours } from '@/utils/cancellation'
 import { ref, computed, onMounted } from 'vue'
 import { schedulingService, professionalService, settingsService } from '@/api'
 import { useAuth } from '@/composables/useAuth'
@@ -337,6 +338,45 @@ async function handleQuerySlots() {
   }
 }
 
+// ─── CR-01: politica de cancelacion ───
+const cancellationPolicy = ref(null)
+const cancellationNoticeHours = ref('')
+const cancellationNoticeError = ref('')
+const isSavingCancellationNotice = ref(false)
+
+async function loadCancellationPolicy() {
+  try {
+    const data = await settingsService.getCancellationPolicy()
+    cancellationPolicy.value = data
+    cancellationNoticeHours.value = data.minNoticeHours
+    cancellationNoticeError.value = ''
+  } catch (error) {
+    console.error('Error al cargar la politica de cancelacion:', error)
+  }
+}
+
+async function handleSaveCancellationNotice() {
+  errorMessage.value = ''
+  successMessage.value = ''
+  cancellationNoticeError.value = validateNoticeHours(cancellationNoticeHours.value) || ''
+  if (cancellationNoticeError.value) return
+  if (Number(cancellationNoticeHours.value) === cancellationPolicy.value?.minNoticeHours) {
+    cancellationNoticeError.value = 'El plazo es el mismo que el actual.'
+    return
+  }
+  isSavingCancellationNotice.value = true
+  try {
+    const updated = await settingsService.updateCancellationPolicy(cancellationNoticeHours.value)
+    cancellationPolicy.value = updated
+    cancellationNoticeHours.value = updated.minNoticeHours
+    successMessage.value = `Plazo de cancelación actualizado: los pacientes pueden cancelar hasta ${updated.minNoticeHours} hora(s) antes de la cita. Aplica de inmediato.`
+  } catch (error) {
+    errorMessage.value = error.message || 'No se pudo actualizar el plazo de cancelación.'
+  } finally {
+    isSavingCancellationNotice.value = false
+  }
+}
+
 async function loadBookingWindow() {
   try {
     const data = await settingsService.getBookingWindow()
@@ -374,6 +414,7 @@ async function handleSaveBookingWindow() {
 onMounted(() => {
   loadProfessionals()
   loadBookingWindow()
+  loadCancellationPolicy()
 })
 </script>
 
@@ -478,6 +519,38 @@ onMounted(() => {
               Vigente: <strong>{{ currentBookingWindow.bookingWindowWeeks }}
               {{ currentBookingWindow.bookingWindowWeeks === 1 ? 'semana' : 'semanas' }}</strong>
               (hoy se puede agendar hasta el {{ currentBookingWindow.lastBookableDate }})
+            </p>
+          </div>
+
+          <!-- ═══ Politica de cancelacion (CR-01) ═══ -->
+          <div class="card mt-4">
+            <h3>Política de Cancelación</h3>
+            <p class="section-desc">
+              Con cuántas horas de anticipación un paciente puede cancelar su cita. El cambio
+              aplica de inmediato para todas las cancelaciones.
+            </p>
+            <form v-if="canManage" @submit.prevent="handleSaveCancellationNotice" class="interval-form" novalidate>
+              <div class="form-group interval-input">
+                <label for="cancellationNoticeHours">Horas de anticipación</label>
+                <input
+                  id="cancellationNoticeHours"
+                  v-model="cancellationNoticeHours"
+                  type="number"
+                  :min="MIN_NOTICE_HOURS"
+                  :max="MAX_NOTICE_HOURS"
+                  step="1"
+                  :disabled="isSavingCancellationNotice"
+                />
+              </div>
+              <button type="submit" class="btn btn-primary" :disabled="isSavingCancellationNotice">
+                <span v-if="isSavingCancellationNotice" class="spinner"></span>
+                <span v-else>Guardar</span>
+              </button>
+            </form>
+            <span v-if="cancellationNoticeError" class="field-error">{{ cancellationNoticeError }}</span>
+            <p v-if="cancellationPolicy" class="interval-readonly cancellation-readonly" :class="{ 'mt-3': canManage }">
+              Vigente: <strong>{{ cancellationPolicy.minNoticeHours }}
+              {{ cancellationPolicy.minNoticeHours === 1 ? 'hora' : 'horas' }}</strong> antes de la cita
             </p>
           </div>
 

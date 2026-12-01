@@ -91,7 +91,7 @@ async function checkCancellation() {
   const past = existing.find(row => row.appointmentDate < dateAfter(0) && row.status === 'SCHEDULED')
   if (past) {
     const late = await page.request.post(app + '/api/appointments/me/cancel/' + past.id, {
-      headers, data: { reason: 'Verificación local del plazo de cancelación' },
+      headers, data: { reason: 'OTRO', detail: 'Verificación local del plazo de cancelación' },
     })
     expect(late.status()).toBe(400)
     expect(JSON.stringify(await late.json())).toMatch(/menos de dos dias/i)
@@ -136,20 +136,21 @@ async function checkCancellation() {
     const cancelButton = row.getByRole('button', { name: /Cancelar mi cita|Cancelar/i })
     await cancelButton.click()
     const dialog = page.getByRole('dialog', { name: /Cancelar Cita Médica/i })
-    const reason = page.locator('#cancellationReasonInput')
+    const reason = page.locator('#cancellationReasonSelect')
     const confirm = page.getByRole('button', { name: /Confirmar Cancelación/i })
     await expect(reason).toBeVisible()
     await expect(reason).toBeFocused()
-    await expect(dialog.getByText(/al menos dos días de anticipación/i)).toBeVisible()
+    await expect(dialog.getByText(/horas antes de que empiece/i)).toBeVisible()
     await reason.press('Escape')
     await expect(dialog).toBeHidden()
     await expect(cancelButton).toBeFocused()
     await cancelButton.click()
     await confirm.click()
-    await expect(dialog.getByRole('alert')).toHaveText('El motivo de la cancelación es obligatorio.')
+    await expect(dialog.getByRole('alert')).toHaveText('Selecciona el motivo de la cancelación.')
     await expect(row).toContainText(/PROGRAMADA|SCHEDULED/i)
     await page.locator('.modal-card').screenshot({ path: join(output, 'rf6-justificacion.png') })
-    await reason.fill('Cita sintética de aceptación del tercer corte')
+    await reason.selectOption('OTRO')
+    await dialog.locator('#cancellationReasonInput').fill('Cita sintética de aceptación del tercer corte')
     await expect(confirm).toBeEnabled()
     const completion = page.waitForResponse(response => response.url().includes('/api/appointments/me/cancel/' + created.id))
     await confirm.click()
@@ -170,11 +171,11 @@ async function checkCancellation() {
     await page.goto(app + '/appointments')
     await expect(page.getByRole('button', { name: /ingresar/i })).toBeVisible()
     mark('Sistema', 'Keycloak autenticó al paciente; la sesión persistió al recargar y la ruta protegida exigió autenticación tras el cierre.')
-    mark('Usabilidad RF6', 'El diálogo muestra la regla de dos días, enfoca el motivo, se cierra con Escape y devuelve el foco al botón de cancelación.')
+    mark('Usabilidad RF6', 'El diálogo muestra el plazo vigente de cancelación, enfoca el motivo, se cierra con Escape y devuelve el foco al botón de cancelación.')
   } finally {
     if (!cancellationCompleted) {
       await page.request.post(app + '/api/appointments/me/cancel/' + created.id, {
-        headers, data: { reason: 'Limpieza de cita sintética de aceptación' },
+        headers, data: { reason: 'OTRO', detail: 'Limpieza de cita sintética de aceptación' },
       })
     }
   }

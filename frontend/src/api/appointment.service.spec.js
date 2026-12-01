@@ -82,16 +82,26 @@ describe('appointmentService (F1 y F3)', () => {
     expect(result).toEqual(mockSearchResults)
   })
 
-  it('cancel: envia peticion DELETE a /api/appointments/me/cancel/:id con motivo de justificacion', async () => {
-    const mockCancelled = { id: 10, status: 'CANCELLED', cancellationReason: 'Viaje imprevisto' }
+  it('cancel: el paciente envia el motivo de la lista en el cuerpo (CR-01)', async () => {
+    const mockCancelled = { id: 10, status: 'CANCELLED', cancellationReason: 'Otro: Viaje imprevisto' }
     apiClient.delete.mockResolvedValueOnce({ data: mockCancelled })
 
-    const result = await appointmentService.cancel(10, 'Viaje imprevisto')
+    const result = await appointmentService.cancel(10, 'OTRO', 'Viaje imprevisto')
 
     expect(apiClient.delete).toHaveBeenCalledWith('/api/appointments/me/cancel/10', {
-      data: { reason: 'Viaje imprevisto' },
-      params: { reason: 'Viaje imprevisto' },
+      data: { reason: 'OTRO', detail: 'Viaje imprevisto' },
     })
     expect(result).toEqual(mockCancelled)
+  })
+
+  it('delete: el personal cancela con un motivo de la lista y la cita no se borra (CR-01)', async () => {
+    apiClient.delete.mockResolvedValueOnce({ data: { id: 7, status: 'CANCELLED', cancellationReason: 'Salud' } })
+
+    const result = await appointmentService.delete(7, 'SALUD')
+
+    expect(apiClient.delete).toHaveBeenCalledWith('/api/appointments/7', {
+      data: { reason: 'SALUD', detail: undefined },
+    })
+    expect(result.status).toBe('CANCELLED')
   })
 })

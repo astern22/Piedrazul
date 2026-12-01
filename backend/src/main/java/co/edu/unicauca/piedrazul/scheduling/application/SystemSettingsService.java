@@ -1,5 +1,6 @@
 package co.edu.unicauca.piedrazul.scheduling.application;
 
+import co.edu.unicauca.piedrazul.appointments.domain.CancellationPolicy;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.SystemSettingsEntity;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.SystemSettingsRepository;
 import org.springframework.stereotype.Service;
@@ -47,5 +48,32 @@ public class SystemSettingsService {
         settings.setBookingWindowWeeks(weeks);
 
         return repository.save(settings).getBookingWindowWeeks();
+    }
+
+    /**
+     * CR-01: politica de cancelacion vigente. Se lee en cada cancelacion, por eso un cambio del
+     * administrador aplica de inmediato sin volver a desplegar. Por defecto, 48 horas.
+     */
+    public CancellationPolicy getCancellationPolicy() {
+        return repository.findFirstByOrderByIdAsc()
+                .map(SystemSettingsEntity::getCancellationNoticeHours)
+                .map(CancellationPolicy::ofHours)
+                .orElseGet(CancellationPolicy::defaultPolicy);
+    }
+
+    /** CR-01: el administrador cambia cuantas horas antes se puede cancelar. */
+    @Transactional
+    public CancellationPolicy updateCancellationNoticeHours(Integer hours) {
+        CancellationPolicy policy = CancellationPolicy.ofHours(hours);
+
+        SystemSettingsEntity settings = repository.findFirstByOrderByIdAsc()
+                .orElseGet(() -> {
+                    SystemSettingsEntity created = new SystemSettingsEntity();
+                    created.setBookingWindowWeeks(DEFAULT_BOOKING_WINDOW_WEEKS);
+                    return created;
+                });
+        settings.setCancellationNoticeHours(policy.minNoticeHours());
+
+        return CancellationPolicy.ofHours(repository.save(settings).getCancellationNoticeHours());
     }
 }
