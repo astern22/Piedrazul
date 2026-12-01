@@ -4,7 +4,7 @@
 ![Spring](https://img.shields.io/badge/spring-%236DB33F.svg?style=for-the-badge&logo=spring&logoColor=white)
 ![Vue.js](https://img.shields.io/badge/vue.js-%2335495e.svg?style=for-the-badge&logo=vuedotjs&logoColor=%234FC08D)
 
-Sistema web para gestionar pacientes, profesionales, especialidades, disponibilidad y citas médicas. El proyecto está organizado como un monolito modular, con API REST y control de acceso por roles.
+Sistema web para gestionar pacientes, profesionales, especialidades, disponibilidad y citas médicas. El proyecto está organizado como un monolito modular con arquitectura hexagonal (puertos y adaptadores), API REST y control de acceso por roles.
 
 ## Tecnologías
 
@@ -69,7 +69,10 @@ docker compose down --rmi all
 
 ## Documentación
 
-- [Documento de requisitos IEEE 830](docs/ERS_PiedraAzul_IEEE830_2026-II_FINAL.docx)
-- [Documento de arquitectura](docs/Documento-Piedra-azul-documento-arquitectura_corte1.docx)
+- [Arquitectura hexagonal del backend](docs/arquitectura-hexagonal/README.md)
+- [Pirámide de pruebas y trazabilidad con los requisitos](docs/pruebas/README.md)
+- [Esquema CI/CD](docs/ci-cd/README.md)
 - [Diagramas de arquitectura C4](docs/c4/README.md)
-- [Historias de usuario](docs/epicas/)
+- [Vistas 4+1](docs/4%20+%201/README.md)
+- [Historias de usuario](docs/historias_usuario/)
+- [Informe de seguridad (OWASP ZAP)](docs/seguridad/RESULTADOS_SEGURIDAD.md)

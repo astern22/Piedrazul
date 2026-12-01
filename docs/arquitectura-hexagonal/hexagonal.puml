@@ -1,0 +1,59 @@
+@startuml hexagonal
+title Piedrazul - Arquitectura hexagonal (monolito modular)
+skinparam componentStyle rectangle
+skinparam shadowing false
+left to right direction
+
+actor "Paciente /\nAgendador /\nMédico / Admin" as user
+node "SPA Vue 3" as spa
+
+package "Backend Spring Boot" {
+  package "Adaptadores de entrada (infrastructure/adapter/in/web)" as in {
+    [AppointmentController] as ac
+    [PatientController] as pc
+    [ProfessionalController] as prc
+    [AvailableSlotController\nWeeklyAvailabilityController\nSystemSettingsController] as sc
+    [AuthController\nUserAdminController] as uc
+    [GlobalExceptionHandler] as geh
+  }
+
+  package "Aplicación (application)" as app {
+    interface "port/in\n(casos de uso)" as pin
+    [Servicios de aplicación\nAppointmentCommandService\nAppointmentQueryService\nBookingRulesService ...] as svc
+    interface "port/out\n(RepositoryPort,\nIdentityProviderPort)" as pout
+  }
+
+  package "Dominio (domain)" as dom {
+    [Appointment\nPatient\nProfessional\nWeeklyAvailability\nBookingWindow\nTimeSlot\nUser] as model
+    [SlotGrid] as slotgrid
+  }
+
+  package "Adaptadores de salida (infrastructure/adapter/out)" as out {
+    [*PersistenceAdapter\n(Spring Data JPA)] as jpa
+    [KeycloakIdentityProviderAdapter] as kc
+  }
+}
+
+database "PostgreSQL" as db
+node "Keycloak" as keycloak
+
+user --> spa
+spa --> ac : REST + JWT
+spa --> pc
+spa --> prc
+spa --> sc
+spa --> uc
+ac ..> pin
+pc ..> pin
+prc ..> pin
+sc ..> pin
+uc ..> pin
+svc ..|> pin
+svc --> model
+svc --> slotgrid
+svc ..> pout
+jpa ..|> pout
+kc ..|> pout
+jpa --> db
+kc --> keycloak
+@enduml
