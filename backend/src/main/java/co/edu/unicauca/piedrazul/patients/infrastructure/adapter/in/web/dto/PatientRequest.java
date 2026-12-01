@@ -1,7 +1,8 @@
-package co.edu.unicauca.piedrazul.patients.presentation.dto;
+package co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto;
 
 import java.time.LocalDate;
 
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientCommand;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 
@@ -17,5 +18,7 @@ public record PatientRequest(
 
         Long userId
 ) {
+    public PatientCommand toCommand() {
+        return new PatientCommand(documentNumber, phone, birthDate, userId);
+    }
 }
-

@@ -4,8 +4,8 @@ import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.Appoint
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
-import co.edu.unicauca.piedrazul.patients.application.PatientService;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
+import co.edu.unicauca.piedrazul.patients.application.port.in.FindPatientUseCase;
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientDetails;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
 import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
@@ -38,7 +38,7 @@ class AppointmentServiceListingTest {
     private AppointmentRepository repository;
 
     @Mock
-    private PatientService patientService;
+    private FindPatientUseCase patientService;
 
     @Mock
     private ProfessionalService professionalService;
@@ -75,9 +75,9 @@ class AppointmentServiceListingTest {
 
     private void stubPatientsAndProfessional() {
         when(patientService.findById(10L)).thenReturn(
-                new PatientResponse(10L, 1L, "1111111111", "3001111111", null, "Ana Gomez", "ana@mail.com"));
+                new PatientDetails(10L, 1L, "1111111111", "3001111111", null, "Ana Gomez", "ana@mail.com"));
         when(patientService.findById(11L)).thenReturn(
-                new PatientResponse(11L, 2L, "2222222222", "3002222222", null, "Beto Ruiz", "beto@mail.com"));
+                new PatientDetails(11L, 2L, "2222222222", "3002222222", null, "Beto Ruiz", "beto@mail.com"));
 
         ProfessionalEntity professional = new ProfessionalEntity();
         professional.setId(20L);
@@ -145,7 +145,7 @@ class AppointmentServiceListingTest {
 
     private void stubPatientsAndProfessionalFor(AppointmentEntity appointment) {
         when(patientService.findById(appointment.getPatientId())).thenReturn(
-                new PatientResponse(appointment.getPatientId(), 2L, "2222222222", "3002222222", null,
+                new PatientDetails(appointment.getPatientId(), 2L, "2222222222", "3002222222", null,
                         "Beto Ruiz", "beto@mail.com"));
         ProfessionalEntity professional = new ProfessionalEntity();
         professional.setId(20L);

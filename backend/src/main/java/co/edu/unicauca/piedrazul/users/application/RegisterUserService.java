@@ -1,12 +1,9 @@
 package co.edu.unicauca.piedrazul.users.application;
 
-import java.util.Optional;
-
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientEntity;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientRepository;
+import co.edu.unicauca.piedrazul.patients.application.port.in.LinkPatientAccountUseCase;
 import co.edu.unicauca.piedrazul.security.KeycloakAdminClient;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleEntity;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleRepository;
@@ -19,18 +16,18 @@ public class RegisterUserService {
 
     private final UserRepository repository;
     private final RoleRepository roleRepository;
-    private final PatientRepository patientRepository;
+    private final LinkPatientAccountUseCase patientAccounts;
     private final KeycloakAdminClient keycloakAdminClient;
 
     public RegisterUserService(
             UserRepository repository,
             RoleRepository roleRepository,
-            PatientRepository patientRepository,
+            LinkPatientAccountUseCase patientAccounts,
             KeycloakAdminClient keycloakAdminClient) {
 
         this.repository = repository;
         this.roleRepository = roleRepository;
-        this.patientRepository = patientRepository;
+        this.patientAccounts = patientAccounts;
         this.keycloakAdminClient = keycloakAdminClient;
     }
 
@@ -38,11 +35,7 @@ public class RegisterUserService {
 
         String documentNumber = request.documentNumber().trim();
 
-        Optional<PatientEntity> existingPatient = patientRepository.findByDocumentNumber(documentNumber);
-
-        if (existingPatient.isPresent() && existingPatient.get().getUserId() != null) {
-            throw new RuntimeException("Ya existe una cuenta asociada a este numero de documento");
-        }
+        patientAccounts.ensureDocumentAvailableForAccount(documentNumber);
 
         if (repository.existsByUsername(request.username())) {
             throw new IllegalArgumentException("El nombre de usuario ya esta en uso");
@@ -77,16 +70,7 @@ public class RegisterUserService {
 
             UserEntity savedUser = repository.save(user);
 
-            if (existingPatient.isPresent()) {
-                PatientEntity patient = existingPatient.get();
-                patient.setUserId(savedUser.getId());
-                patientRepository.save(patient);
-            } else {
-                PatientEntity newPatient = new PatientEntity();
-                newPatient.setDocumentNumber(documentNumber);
-                newPatient.setUserId(savedUser.getId());
-                patientRepository.save(newPatient);
-            }
+            patientAccounts.linkAccount(documentNumber, savedUser.getId());
 
             return savedUser;
         } catch (RuntimeException e) {

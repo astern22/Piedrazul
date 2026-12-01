@@ -3,12 +3,11 @@ package co.edu.unicauca.piedrazul.appointments.application;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientEntity;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientRepository;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserEntity;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserRepository;
-import co.edu.unicauca.piedrazul.patients.application.PatientService;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
+import co.edu.unicauca.piedrazul.patients.application.port.in.FindPatientUseCase;
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientDetails;
+import co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
@@ -46,10 +45,7 @@ class AppointmentServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private PatientRepository patientRepository;
-
-    @Mock
-    private PatientService patientService;
+    private FindPatientUseCase patientService;
 
     @Mock
     private ProfessionalService professionalService;
@@ -359,8 +355,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetAppointmentsByUsername_OnlyReturnsOwnAppointments() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
         when(repository.findByPatientId(10L)).thenReturn(List.of(sampleEntity));
 
         List<AppointmentEntity> result = service.getAppointmentsByUsername("ana", null, null);
@@ -373,8 +369,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetAppointmentsByUsername_FiltersWithinOwnAppointments() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
         when(repository.findByPatientId(10L)).thenReturn(List.of(sampleEntity));
 
         assertEquals(1, service.getAppointmentsByUsername("ana", 20L, LocalDate.of(2026, 10, 15)).size());
@@ -384,8 +380,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetPatientIdByUsername() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
 
         assertEquals(10L, service.getPatientIdByUsername("ana"));
     }
@@ -397,7 +393,7 @@ class AppointmentServiceTest {
     @Test
     void testCA1_GetAppointmentHistory_SuccessWithRecords() {
         String doc = "1061789234";
-        PatientResponse patient = new PatientResponse(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
+        PatientDetails patient = new PatientDetails(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
                 "Carlos Gomez", "carlos@mail.com");
         when(patientService.findOptionalByDocumentNumber(doc)).thenReturn(Optional.of(patient));
 
@@ -424,7 +420,7 @@ class AppointmentServiceTest {
         PatientAppointmentHistoryResponse response = service.getAppointmentHistoryByDocument(doc);
 
         assertNotNull(response);
-        assertEquals(patient, response.patient());
+        assertEquals(PatientResponse.from(patient), response.patient());
         assertEquals(1, response.appointments().size());
         var item = response.appointments().getFirst();
         assertEquals(101L, item.id());
@@ -438,7 +434,7 @@ class AppointmentServiceTest {
     @Test
     void testCA2_GetAppointmentHistory_PatientWithoutAppointments() {
         String doc = "1061789234";
-        PatientResponse patient = new PatientResponse(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
+        PatientDetails patient = new PatientDetails(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
                 "Carlos Gomez", "carlos@mail.com");
         when(patientService.findOptionalByDocumentNumber(doc)).thenReturn(Optional.of(patient));
         when(repository.findByPatientIdOrderByAppointmentDateDescStartTimeDesc(10L))
@@ -447,7 +443,7 @@ class AppointmentServiceTest {
         PatientAppointmentHistoryResponse response = service.getAppointmentHistoryByDocument(doc);
 
         assertNotNull(response);
-        assertEquals(patient, response.patient());
+        assertEquals(PatientResponse.from(patient), response.patient());
         assertTrue(response.appointments().isEmpty());
     }
 

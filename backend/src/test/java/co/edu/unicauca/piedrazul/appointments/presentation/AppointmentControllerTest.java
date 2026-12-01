@@ -6,7 +6,7 @@ import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppoint
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentHistoryItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
 import co.edu.unicauca.piedrazul.common.GlobalExceptionHandler;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
+import co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto.PatientResponse;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
