@@ -1,7 +1,7 @@
 package co.edu.unicauca.piedrazul.users.application;
 
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientEntity;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientRepository;
+import co.edu.unicauca.piedrazul.patients.application.port.in.LinkPatientAccountUseCase;
+import co.edu.unicauca.piedrazul.patients.domain.exception.PatientDomainException;
 import co.edu.unicauca.piedrazul.security.KeycloakAdminClient;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleEntity;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleRepository;
@@ -11,7 +11,6 @@ import co.edu.unicauca.piedrazul.users.presentation.dto.RegisterRequest;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
@@ -35,7 +34,7 @@ class RegisterUserServiceTest {
     private RoleRepository roleRepository;
 
     @Mock
-    private PatientRepository patientRepository;
+    private LinkPatientAccountUseCase patientAccounts;
 
     @Mock
     private KeycloakAdminClient keycloakAdminClient;
@@ -68,7 +67,6 @@ class RegisterUserServiceTest {
 
     @Test
     void testRegister_Success_CreatesNewPatient() {
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         stubSuccessfulUserCreation();
 
         UserEntity result = registerUserService.register(request);
@@ -89,53 +87,26 @@ class RegisterUserServiceTest {
         verify(userRepository).save(any(UserEntity.class));
         verify(keycloakAdminClient, never()).deleteUser(any());
 
-        ArgumentCaptor<PatientEntity> captor = ArgumentCaptor.forClass(PatientEntity.class);
-        verify(patientRepository).save(captor.capture());
-        assertEquals(DOCUMENT_NUMBER, captor.getValue().getDocumentNumber());
-        assertEquals(10L, captor.getValue().getUserId());
+        verify(patientAccounts).ensureDocumentAvailableForAccount(DOCUMENT_NUMBER);
+        verify(patientAccounts).linkAccount(DOCUMENT_NUMBER, 10L);
     }
 
     @Test
     void testRegister_TrimsDocumentNumber() {
         RegisterRequest requestWithSpaces = new RegisterRequest(
                 "juanperez", "Secret123!", "Juan Perez", "juan@example.com", "  " + DOCUMENT_NUMBER + "  ");
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         stubSuccessfulUserCreation();
 
         registerUserService.register(requestWithSpaces);
 
-        verify(patientRepository).findByDocumentNumber(DOCUMENT_NUMBER);
-        ArgumentCaptor<PatientEntity> captor = ArgumentCaptor.forClass(PatientEntity.class);
-        verify(patientRepository).save(captor.capture());
-        assertEquals(DOCUMENT_NUMBER, captor.getValue().getDocumentNumber());
-    }
-
-    @Test
-    void testRegister_LinksExistingPatientWithoutAccount() {
-        PatientEntity existingPatient = new PatientEntity();
-        existingPatient.setId(5L);
-        existingPatient.setDocumentNumber(DOCUMENT_NUMBER);
-        existingPatient.setUserId(null);
-
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.of(existingPatient));
-        stubSuccessfulUserCreation();
-
-        UserEntity result = registerUserService.register(request);
-
-        assertEquals(10L, result.getId());
-        assertEquals(10L, existingPatient.getUserId());
-        assertEquals(5L, existingPatient.getId());
-        verify(patientRepository).save(existingPatient);
+        verify(patientAccounts).ensureDocumentAvailableForAccount(DOCUMENT_NUMBER);
+        verify(patientAccounts).linkAccount(DOCUMENT_NUMBER, 10L);
     }
 
     @Test
     void testRegister_DocumentAlreadyHasAccount_ThrowsException() {
-        PatientEntity existingPatient = new PatientEntity();
-        existingPatient.setId(5L);
-        existingPatient.setDocumentNumber(DOCUMENT_NUMBER);
-        existingPatient.setUserId(99L);
-
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.of(existingPatient));
+        doThrow(new PatientDomainException("Ya existe una cuenta asociada a este numero de documento"))
+                .when(patientAccounts).ensureDocumentAvailableForAccount(DOCUMENT_NUMBER);
 
         RuntimeException exception = assertThrows(RuntimeException.class, () ->
                 registerUserService.register(request)
@@ -144,12 +115,11 @@ class RegisterUserServiceTest {
         assertEquals("Ya existe una cuenta asociada a este numero de documento", exception.getMessage());
         verifyNoInteractions(keycloakAdminClient);
         verify(userRepository, never()).save(any());
-        verify(patientRepository, never()).save(any());
+        verify(patientAccounts, never()).linkAccount(any(), any());
     }
 
     @Test
     void testRegister_UsernameAlreadyExists_ThrowsException() {
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         when(userRepository.existsByUsername("juanperez")).thenReturn(true);
 
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
@@ -163,7 +133,6 @@ class RegisterUserServiceTest {
 
     @Test
     void testRegister_EmailAlreadyExists_ThrowsException() {
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         when(userRepository.existsByEmail("juan@example.com")).thenReturn(true);
 
         IllegalArgumentException exception = assertThrows(IllegalArgumentException.class, () ->
@@ -177,7 +146,6 @@ class RegisterUserServiceTest {
 
     @Test
     void testRegister_RoleNotFound_ThrowsException() {
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         when(roleRepository.findByName("PATIENT")).thenReturn(Optional.empty());
 
         RuntimeException exception = assertThrows(RuntimeException.class, () ->
@@ -187,12 +155,11 @@ class RegisterUserServiceTest {
         assertEquals("Rol PATIENT no encontrado", exception.getMessage());
         verifyNoInteractions(keycloakAdminClient);
         verify(userRepository, never()).save(any());
-        verify(patientRepository, never()).save(any());
+        verify(patientAccounts, never()).linkAccount(any(), any());
     }
 
     @Test
     void testRegister_DatabaseFailure_RollsBackKeycloakUser() {
-        when(patientRepository.findByDocumentNumber(DOCUMENT_NUMBER)).thenReturn(Optional.empty());
         when(roleRepository.findByName("PATIENT")).thenReturn(Optional.of(patientRole));
         when(keycloakAdminClient.createUser(
                 "juanperez", "juan@example.com", "Juan Perez", "Secret123!", "PATIENT"))
@@ -202,6 +169,6 @@ class RegisterUserServiceTest {
         assertThrows(RuntimeException.class, () -> registerUserService.register(request));
 
         verify(keycloakAdminClient).deleteUser(KEYCLOAK_ID);
-        verify(patientRepository, never()).save(any());
+        verify(patientAccounts, never()).linkAccount(any(), any());
     }
 }

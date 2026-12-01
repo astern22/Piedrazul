@@ -7,8 +7,9 @@ import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentHistor
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
-import co.edu.unicauca.piedrazul.patients.application.PatientService;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
+import co.edu.unicauca.piedrazul.patients.application.port.in.FindPatientUseCase;
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientDetails;
+import co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
 import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
@@ -39,17 +40,17 @@ import java.util.stream.Collectors;
 public class AppointmentService {
 
     private final AppointmentRepository repository;
-    private final PatientService patientService;
+    private final FindPatientUseCase findPatient;
     private final ProfessionalService professionalService;
     private final BookingRulesService bookingRules;
 
     public AppointmentService(
             AppointmentRepository repository,
-            PatientService patientService,
+            FindPatientUseCase findPatient,
             ProfessionalService professionalService,
             BookingRulesService bookingRules) {
         this.repository = repository;
-        this.patientService = patientService;
+        this.findPatient = findPatient;
         this.professionalService = professionalService;
         this.bookingRules = bookingRules;
     }
@@ -169,10 +170,10 @@ public class AppointmentService {
                 .filter(Objects::nonNull)
                 .collect(Collectors.toSet());
 
-        Map<Long, PatientResponse> patients = new HashMap<>();
+        Map<Long, PatientDetails> patients = new HashMap<>();
         for (Long patientId : patientIds) {
             try {
-                patients.put(patientId, patientService.findById(patientId));
+                patients.put(patientId, findPatient.findById(patientId));
             } catch (RuntimeException ignored) {
                 // Paciente inexistente: la fila se muestra sin nombre ni documento
             }
@@ -206,7 +207,7 @@ public class AppointmentService {
         Map<Long, String> specialtyNames = professionalService.findSpecialtyNamesByIds(specialtyIds);
 
         return appointments.stream().map(a -> {
-            PatientResponse patient = patients.get(a.getPatientId());
+            PatientDetails patient = patients.get(a.getPatientId());
             ProfessionalEntity professional = professionals.get(a.getProfessionalId());
 
             String professionalName = "Profesional #" + a.getProfessionalId();
@@ -325,7 +326,7 @@ public class AppointmentService {
      * nunca de un dato enviado por el cliente).
      */
     public Long getPatientIdByUsername(String username) {
-        return patientService.findByCurrentUser(username).id();
+        return findPatient.findByUsername(username).id();
     }
 
     /**
@@ -352,7 +353,7 @@ public class AppointmentService {
             throw new IllegalArgumentException("El campo es obligatorio y solo acepta caracteres numéricos válidos.");
         }
 
-        PatientResponse patient = patientService.findOptionalByDocumentNumber(documentNumber.trim())
+        PatientDetails patient = findPatient.findOptionalByDocumentNumber(documentNumber.trim())
                 .orElseThrow(() -> new ResponseStatusException(
                         HttpStatus.NOT_FOUND,
                         "No se encontró ningún paciente registrado con la cédula ingresada"));
@@ -361,7 +362,7 @@ public class AppointmentService {
                 .findByPatientIdOrderByAppointmentDateDescStartTimeDesc(patient.id());
 
         if (appointments.isEmpty()) {
-            return new PatientAppointmentHistoryResponse(patient, Collections.emptyList());
+            return new PatientAppointmentHistoryResponse(PatientResponse.from(patient), Collections.emptyList());
         }
 
         Set<Long> professionalIds = appointments.stream()
@@ -414,7 +415,7 @@ public class AppointmentService {
                     a.getStatus());
         }).toList();
 
-        return new PatientAppointmentHistoryResponse(patient, items);
+        return new PatientAppointmentHistoryResponse(PatientResponse.from(patient), items);
     }
 
     public AppointmentEntity cancelAppointment(
