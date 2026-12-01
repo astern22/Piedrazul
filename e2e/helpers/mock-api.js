@@ -15,7 +15,12 @@ function localDateString(date) {
 
 export const E2E_DATE = localDateString(new Date(Date.now() + 24 * 60 * 60 * 1000))
 
-export async function setupE2EEnvironment(page) {
+/**
+ * Prepara la sesion simulada y la API simulada.
+ * @param {import('@playwright/test').Page} page
+ * @param {{ role?: 'PATIENT' | 'ADMIN' | 'SCHEDULER' | 'PROFESSIONAL' }} [options]
+ */
+export async function setupE2EEnvironment(page, { role = 'PATIENT' } = {}) {
   if (process.env.E2E_USE_REAL_BACKEND === 'true') {
     return
   }
@@ -36,23 +41,27 @@ export async function setupE2EEnvironment(page) {
   } catch (e) {}
 
   // 2. Inyectar banderas en el contexto antes de que cualquier script arranque
-  await page.context().addInitScript(() => {
+  await page.context().addInitScript(e2eRole => {
     window.__E2E_AUTH__ = true
+    window.__E2E_ROLE__ = e2eRole
     try {
+      window.localStorage.setItem('piedrazul_e2e_role', e2eRole)
       window.localStorage.setItem('piedrazul_e2e_auth', 'true')
       window.sessionStorage.setItem('piedrazul_e2e_auth', 'true')
       document.cookie = 'piedrazul_e2e_auth=true; path=/'
     } catch (e) {}
-  })
+  }, role)
 
-  await page.addInitScript(() => {
+  await page.addInitScript(e2eRole => {
     window.__E2E_AUTH__ = true
+    window.__E2E_ROLE__ = e2eRole
     try {
+      window.localStorage.setItem('piedrazul_e2e_role', e2eRole)
       window.localStorage.setItem('piedrazul_e2e_auth', 'true')
       window.sessionStorage.setItem('piedrazul_e2e_auth', 'true')
       document.cookie = 'piedrazul_e2e_auth=true; path=/'
     } catch (e) {}
-  })
+  }, role)
 
   // Estado en memoria para la sesión de prueba
   const appointments = [
@@ -132,20 +141,25 @@ export async function setupE2EEnvironment(page) {
     })
   })
 
-  // Interceptar la ventana de agendamiento configurada por el administrador
+  // Interceptar la ventana de agendamiento configurada por el administrador (GET y PUT)
+  let bookingWindowWeeks = 4
   await page.route('**/api/settings/booking-window', async route => {
+    if (route.request().method() === 'PUT') {
+      const data = JSON.parse(route.request().postData() || '{}')
+      bookingWindowWeeks = Number(data.bookingWindowWeeks)
+    }
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
       body: JSON.stringify({
-        bookingWindowWeeks: 4,
-        lastBookableDate: localDateString(new Date(Date.now() + 28 * 24 * 60 * 60 * 1000)),
+        bookingWindowWeeks,
+        lastBookableDate: localDateString(new Date(Date.now() + bookingWindowWeeks * 7 * 24 * 60 * 60 * 1000)),
       }),
     })
   })
 
   // Interceptar lista de profesionales
-  await page.route('**/api/professionals**', async route => {
+  await page.route(/\/api\/professionals(\/active)?(\?.*)?$/, async route => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -179,12 +193,13 @@ export async function setupE2EEnvironment(page) {
 
   // Interceptar cancelación de citas (tanto /api/appointments/me/cancel/* como DELETE /api/appointments/*)
   await page.route(/\/api\/appointments\/(me\/cancel|\d+)(\/.*)?/, async route => {
-    if (route.request().method() === 'DELETE' || route.request().method() === 'POST') {
+    if (['DELETE', 'POST', 'PUT'].includes(route.request().method())) {
       try {
         const urlStr = route.request().url()
         const url = new URL(urlStr)
         const pathParts = url.pathname.split('/')
-        const id = Number(pathParts[pathParts.length - 1]) || 1
+        // /api/appointments/me/cancel/:id (paciente) o /api/appointments/:id/cancel (personal)
+        const id = Number(pathParts.find(part => /^\d+$/.test(part))) || 1
 
         let reason = 'Motivo de prueba justificado'
         if (url.searchParams.get('reason')) {
@@ -275,6 +290,105 @@ export async function setupE2EEnvironment(page) {
       body: JSON.stringify(newAppointment),
     })
   })
+
+  // ── Personal: listado enriquecido para la tabla y el CSV (RF1, RF4) ──
+  await page.route(/\/api\/appointments\/list(\?.*)?$/, async route => {
+    const url = new URL(route.request().url())
+    const professionalId = url.searchParams.get('professionalId')
+    const date = url.searchParams.get('date')
+    const includeCancelled = url.searchParams.get('includeCancelled') === 'true'
+
+    const rows = appointments
+      .filter(a => !professionalId || String(a.professionalId) === professionalId)
+      .filter(a => !date || a.appointmentDate === date)
+      .filter(a => includeCancelled || a.status !== 'CANCELLED')
+      .map(a => {
+        const professional = professionals.find(p => p.id === a.professionalId)
+        return {
+          ...a,
+          patientName: patientMe.fullName,
+          documentNumber: patientMe.documentNumber,
+          patientPhone: patientMe.phone,
+          professionalName: professional ? professional.fullName : `Profesional #${a.professionalId}`,
+          specialtyName: professional ? professional.specialtyName : null,
+        }
+      })
+
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
+  })
+
+  // ── Historial por cedula (RF5) ──
+  await page.route(/\/api\/appointments\/patient\/document\/[^/]+\/history$/, async route => {
+    const document = decodeURIComponent(route.request().url().split('/document/')[1].split('/')[0])
+    if (document !== patientMe.documentNumber) {
+      await route.fulfill({
+        status: 404,
+        contentType: 'application/json',
+        body: JSON.stringify({ message: 'No se encontró ningún paciente registrado con la cédula ingresada' }),
+      })
+      return
+    }
+    const items = [...appointments]
+      .sort((a, b) => `${b.appointmentDate}${b.startTime}`.localeCompare(`${a.appointmentDate}${a.startTime}`))
+      .map(a => ({
+        id: a.id,
+        patientId: a.patientId,
+        professionalId: a.professionalId,
+        appointmentDate: a.appointmentDate,
+        startTime: a.startTime,
+        endTime: a.endTime,
+        professionalName: 'Dr. Carlos Perez',
+        specialtyName: 'Medicina General',
+        status: a.status,
+      }))
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ patient: { ...patientMe, email: 'paciente1@piedrazul.com' }, appointments: items }),
+    })
+  })
+
+  // ── Reporte de citas por mes y medico (RF7): solo el anio actual tiene datos ──
+  await page.route(/\/api\/reports\/appointments\/monthly(\?.*)?$/, async route => {
+    const url = new URL(route.request().url())
+    const year = Number(url.searchParams.get('year')) || new Date().getFullYear()
+    const hasData = year === new Date().getFullYear()
+    const carlos = [2, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    const ana = [0, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]
+    const report = hasData
+      ? {
+          year,
+          total: 5,
+          monthlyTotals: carlos.map((value, index) => value + ana[index]),
+          professionals: [
+            { professionalId: 3, professionalName: 'Dra. Ana Gomez', specialtyName: 'Fisioterapia', monthlyCounts: ana, total: 2 },
+            { professionalId: 2, professionalName: 'Dr. Carlos Perez', specialtyName: 'Medicina General', monthlyCounts: carlos, total: 3 },
+          ],
+        }
+      : { year, total: 0, monthlyTotals: new Array(12).fill(0), professionals: [] }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(report) })
+  })
+
+  // ── Horarios semanales del profesional (pantalla de disponibilidad) ──
+  await page.route(/\/api\/availability\/professional\/\d+(\/day\/\d+)?$/, async route => {
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify([
+        { id: 1, professionalId: 2, dayOfWeek: 1, startTime: '08:00:00', endTime: '12:00:00', active: true },
+      ]),
+    })
+  })
+}
+
+/**
+ * Abre una pantalla con la sesion simulada ya activa (cualquier rol).
+ * @param {import('@playwright/test').Page} page
+ * @param {string} path
+ */
+export async function openAs(page, path) {
+  await page.goto(path)
+  await page.waitForSelector('.page-header h1', { timeout: 15000 })
 }
 
 /**

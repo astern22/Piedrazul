@@ -2,11 +2,13 @@
 import { defineConfig, devices } from '@playwright/test'
 
 /**
- * Configuración de Playwright para pruebas de punta a punta (E2E)
- * Proyecto: Piedrazul
+ * Pruebas de ACEPTACION (e2e/acceptance y e2e/*.spec.js): navegador real contra el frontend
+ * de desarrollo con la API simulada (deterministas, corren en el CI en cada push).
+ * Las pruebas de SISTEMA contra el stack completo estan en playwright.system.config.js.
  */
 export default defineConfig({
   testDir: './e2e',
+  testIgnore: '**/system/**',
   timeout: 30 * 1000,
   expect: {
     timeout: 5000,
