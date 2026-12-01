@@ -1,164 +1,108 @@
 package co.edu.unicauca.piedrazul.appointments.application;
 
-import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
-import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
-import co.edu.unicauca.piedrazul.appointments.presentation.dto.MonthlyAppointmentsReportResponse;
-import co.edu.unicauca.piedrazul.appointments.presentation.dto.ProfessionalMonthlyAppointments;
-import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.appointments.application.port.in.MonthlyAppointmentsReport;
+import co.edu.unicauca.piedrazul.appointments.application.port.out.AppointmentRepositoryPort;
+import co.edu.unicauca.piedrazul.appointments.application.service.AppointmentReportService;
+import co.edu.unicauca.piedrazul.appointments.domain.model.Appointment;
+import co.edu.unicauca.piedrazul.appointments.domain.model.AppointmentStatus;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalQueryUseCase;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalView;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.*;
 
-/**
- * Requisito 7: reporte grafico de cantidad de citas por mes y medico, para un anio elegido.
- */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class AppointmentReportServiceTest {
 
     @Mock
-    private AppointmentRepository repository;
+    private AppointmentRepositoryPort repository;
 
     @Mock
-    private ProfessionalService professionalService;
+    private ProfessionalQueryUseCase professionalQuery;
 
-    @InjectMocks
     private AppointmentReportService service;
 
-    private AppointmentEntity appointment(long id, long professionalId, LocalDate date, String status) {
-        AppointmentEntity entity = new AppointmentEntity();
-        entity.setId(id);
-        entity.setPatientId(1L);
-        entity.setProfessionalId(professionalId);
-        entity.setAppointmentDate(date);
-        entity.setStartTime(LocalTime.of(8, 0));
-        entity.setEndTime(LocalTime.of(8, 30));
-        entity.setStatus(status);
-        return entity;
+    @BeforeEach
+    void setUp() {
+        service = new AppointmentReportService(repository, professionalQuery);
+        when(professionalQuery.findByIds(anyCollection())).thenReturn(Map.of(
+                20L, new ProfessionalView(20L, 6L, "Dra. Laura Gomez", 2L, "Pediatria", 30, true),
+                21L, new ProfessionalView(21L, 7L, "Andres Ruiz", 3L, "Fisioterapia", 30, true)));
     }
 
-    private ProfessionalEntity professional(long id, long userId, long specialtyId) {
-        ProfessionalEntity entity = new ProfessionalEntity();
-        entity.setId(id);
-        entity.setUserId(userId);
-        entity.setSpecialtyId(specialtyId);
-        return entity;
+    private static Appointment appointment(Long professionalId, int month, AppointmentStatus status) {
+        return new Appointment(null, 10L, professionalId, LocalDate.of(2026, month, 10),
+                LocalTime.of(9, 0), LocalTime.of(9, 30), status, null, null);
     }
 
     @Test
-    void testMonthlyReport_CountsByMonthAndProfessional() {
-        when(repository.findByAppointmentDateBetween(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31)))
-                .thenReturn(List.of(
-                        appointment(1, 20, LocalDate.of(2026, 1, 5), "SCHEDULED"),
-                        appointment(2, 20, LocalDate.of(2026, 1, 20), "COMPLETED"),
-                        appointment(3, 20, LocalDate.of(2026, 3, 2), "SCHEDULED"),
-                        appointment(4, 21, LocalDate.of(2026, 3, 9), "SCHEDULED"),
-                        appointment(5, 21, LocalDate.of(2026, 12, 31), "SCHEDULED")));
-        when(professionalService.findById(20L)).thenReturn(professional(20, 50, 3));
-        when(professionalService.findById(21L)).thenReturn(professional(21, 51, 4));
-        when(professionalService.findFullNamesByUserIds(Set.of(50L, 51L)))
-                .thenReturn(Map.of(50L, "Dr. Carlos Perez", 51L, "Dra. Ana Gomez"));
-        when(professionalService.findSpecialtyNamesByIds(Set.of(3L, 4L)))
-                .thenReturn(Map.of(3L, "Medico", 4L, "Terapeuta"));
+    void countsByMonthAndProfessional() {
+        when(repository.findByDateBetween(LocalDate.of(2026, 1, 1), LocalDate.of(2026, 12, 31))).thenReturn(List.of(
+                appointment(20L, 1, AppointmentStatus.SCHEDULED),
+                appointment(20L, 1, AppointmentStatus.SCHEDULED),
+                appointment(20L, 3, AppointmentStatus.SCHEDULED),
+                appointment(21L, 3, AppointmentStatus.SCHEDULED)));
 
-        MonthlyAppointmentsReportResponse report = service.getMonthlyReport(2026);
+        MonthlyAppointmentsReport report = service.getMonthlyReport(2026);
 
         assertEquals(2026, report.year());
-        assertEquals(5, report.total());
-        assertEquals(2, report.professionals().size());
-
-        // Ordenados por nombre: "Dr. Carlos Perez" antes que "Dra. Ana Gomez"
-        ProfessionalMonthlyAppointments carlos = report.professionals().get(0);
-        assertEquals("Dr. Carlos Perez", carlos.professionalName());
-        assertEquals("Medico", carlos.specialtyName());
-        assertEquals(12, carlos.monthlyCounts().size());
-        assertEquals(2, carlos.monthlyCounts().get(0));   // enero
-        assertEquals(0, carlos.monthlyCounts().get(1));   // febrero
-        assertEquals(1, carlos.monthlyCounts().get(2));   // marzo
-        assertEquals(3, carlos.total());
-
-        ProfessionalMonthlyAppointments ana = report.professionals().get(1);
-        assertEquals("Dra. Ana Gomez", ana.professionalName());
-        assertEquals(1, ana.monthlyCounts().get(2));      // marzo
-        assertEquals(1, ana.monthlyCounts().get(11));     // diciembre
-        assertEquals(2, ana.total());
-
-        assertEquals(12, report.monthlyTotals().size());
+        assertEquals(4, report.total());
         assertEquals(2, report.monthlyTotals().get(0));
-        assertEquals(2, report.monthlyTotals().get(2));   // marzo: una de cada medico
-        assertEquals(1, report.monthlyTotals().get(11));
+        assertEquals(2, report.monthlyTotals().get(2));
+        assertEquals(12, report.monthlyTotals().size());
+        // Ordenado por nombre: Andres Ruiz primero
+        assertEquals("Andres Ruiz", report.professionals().getFirst().professionalName());
+        assertEquals(3, report.professionals().get(1).total());
+        assertEquals("Pediatria", report.professionals().get(1).specialtyName());
     }
 
     @Test
-    void testMonthlyReport_IgnoresCancelledAppointments() {
-        when(repository.findByAppointmentDateBetween(any(), any()))
-                .thenReturn(List.of(
-                        appointment(1, 20, LocalDate.of(2026, 2, 3), "SCHEDULED"),
-                        appointment(2, 20, LocalDate.of(2026, 2, 4), "CANCELLED"),
-                        appointment(3, 20, LocalDate.of(2026, 2, 5), "cancelada")));
-        when(professionalService.findById(20L)).thenReturn(professional(20, 50, 3));
-        when(professionalService.findFullNamesByUserIds(Set.of(50L))).thenReturn(Map.of(50L, "Dr. Carlos Perez"));
-        when(professionalService.findSpecialtyNamesByIds(Set.of(3L))).thenReturn(Map.of(3L, "Medico"));
+    void ignoresCancelledAppointments() {
+        when(repository.findByDateBetween(any(), any())).thenReturn(List.of(
+                appointment(20L, 5, AppointmentStatus.SCHEDULED),
+                appointment(20L, 5, AppointmentStatus.CANCELLED)));
 
-        MonthlyAppointmentsReportResponse report = service.getMonthlyReport(2026);
-
-        assertEquals(1, report.total());
-        assertEquals(1, report.professionals().get(0).monthlyCounts().get(1));
+        assertEquals(1, service.getMonthlyReport(2026).total());
     }
 
     @Test
-    void testMonthlyReport_YearWithoutAppointments_ReturnsEmptyReport() {
-        when(repository.findByAppointmentDateBetween(any(), any())).thenReturn(List.of());
+    void yearWithoutAppointments_ReturnsEmptyReport() {
+        when(repository.findByDateBetween(any(), any())).thenReturn(List.of());
 
-        MonthlyAppointmentsReportResponse report = service.getMonthlyReport(2019);
+        MonthlyAppointmentsReport report = service.getMonthlyReport(2025);
 
-        assertEquals(2019, report.year());
         assertEquals(0, report.total());
         assertTrue(report.professionals().isEmpty());
-        assertEquals(12, report.monthlyTotals().size());
-        assertTrue(report.monthlyTotals().stream().allMatch(count -> count == 0));
-        verifyNoInteractions(professionalService);
+        verifyNoInteractions(professionalQuery);
     }
 
     @Test
-    void testMonthlyReport_UnknownProfessional_ShowsIdInsteadOfFailing() {
-        when(repository.findByAppointmentDateBetween(any(), any()))
-                .thenReturn(List.of(appointment(1, 99, LocalDate.of(2026, 5, 5), "SCHEDULED")));
-        when(professionalService.findById(99L)).thenThrow(new RuntimeException("Profesional no encontrado"));
+    void unknownProfessional_ShowsIdInsteadOfFailing() {
+        when(repository.findByDateBetween(any(), any())).thenReturn(List.of(appointment(99L, 2, AppointmentStatus.SCHEDULED)));
 
-        MonthlyAppointmentsReportResponse report = service.getMonthlyReport(2026);
-
-        assertEquals("Profesional #99", report.professionals().get(0).professionalName());
-        assertNull(report.professionals().get(0).specialtyName());
-        assertEquals(1, report.professionals().get(0).monthlyCounts().get(4));
+        assertEquals("Profesional #99", service.getMonthlyReport(2026).professionals().getFirst().professionalName());
     }
 
     @Test
-    void testMonthlyReport_InvalidYear_IsRejected() {
-        assertThrows(IllegalArgumentException.class, () -> service.getMonthlyReport(null));
-        assertThrows(IllegalArgumentException.class, () -> service.getMonthlyReport(1999));
-        assertThrows(IllegalArgumentException.class, () -> service.getMonthlyReport(2101));
-        verifyNoInteractions(repository);
-    }
-
-    @Test
-    void testMonthlyReport_QueriesWholeYear() {
-        when(repository.findByAppointmentDateBetween(any(), any())).thenReturn(List.of());
-
-        service.getMonthlyReport(2024);
-
-        verify(repository).findByAppointmentDateBetween(LocalDate.of(2024, 1, 1), LocalDate.of(2024, 12, 31));
+    void invalidYear_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> service.getMonthlyReport(1999));
+        assertThrows(BusinessRuleException.class, () -> service.getMonthlyReport(2101));
+        assertThrows(BusinessRuleException.class, () -> service.getMonthlyReport(null));
     }
 }

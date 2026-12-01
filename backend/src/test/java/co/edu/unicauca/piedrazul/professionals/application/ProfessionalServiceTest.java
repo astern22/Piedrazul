@@ -1,252 +1,163 @@
 package co.edu.unicauca.piedrazul.professionals.application;
 
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalRepository;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.SpecialtyRepository;
-import co.edu.unicauca.piedrazul.professionals.presentation.dto.ProfessionalRegistrationRequest;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleEntity;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.RoleRepository;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserEntity;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserRepository;
-import co.edu.unicauca.piedrazul.security.KeycloakAdminClient;
-import co.edu.unicauca.piedrazul.professionals.presentation.dto.ProfessionalRequest;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.common.domain.exception.NotFoundException;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.CreateProfessionalCommand;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalView;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.RegisterProfessionalCommand;
+import co.edu.unicauca.piedrazul.professionals.application.port.out.ProfessionalRepositoryPort;
+import co.edu.unicauca.piedrazul.professionals.application.port.out.SpecialtyRepositoryPort;
+import co.edu.unicauca.piedrazul.professionals.application.service.ProfessionalService;
+import co.edu.unicauca.piedrazul.professionals.domain.model.Professional;
+import co.edu.unicauca.piedrazul.professionals.domain.model.Specialty;
+import co.edu.unicauca.piedrazul.users.application.port.in.AccountProvisioningUseCase;
+import co.edu.unicauca.piedrazul.users.application.port.in.UserQueryUseCase;
+import co.edu.unicauca.piedrazul.users.domain.model.RoleName;
+import co.edu.unicauca.piedrazul.users.domain.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class ProfessionalServiceTest {
 
     @Mock
-    private ProfessionalRepository repository;
+    private ProfessionalRepositoryPort professionalRepository;
 
     @Mock
-    private UserRepository userRepository;
+    private SpecialtyRepositoryPort specialtyRepository;
 
     @Mock
-    private RoleRepository roleRepository;
+    private UserQueryUseCase userQuery;
 
     @Mock
-    private SpecialtyRepository specialtyRepository;
+    private AccountProvisioningUseCase accountProvisioning;
 
-    @Mock
-    private KeycloakAdminClient keycloakAdminClient;
-
-    @InjectMocks
     private ProfessionalService service;
 
-    private ProfessionalEntity sampleEntity;
+    private final User doctor = new User(5L, "medico1", "Dra. Laura Gomez", "laura@mail.com", true, "kc-5", null);
 
     @BeforeEach
     void setUp() {
-        sampleEntity = new ProfessionalEntity();
-        sampleEntity.setId(1L);
-        sampleEntity.setUserId(10L);
-        sampleEntity.setSpecialtyId(2L);
-        sampleEntity.setAppointmentIntervalMinutes(30);
-        sampleEntity.setActive(true);
-    }
-
-    @Test
-    void testCreate_Success() {
-        ProfessionalRequest request = new ProfessionalRequest(10L, 2L, 30);
-
-        when(repository.existsByUserId(10L)).thenReturn(false);
-        when(repository.save(any(ProfessionalEntity.class))).thenAnswer(i -> {
-            ProfessionalEntity e = i.getArgument(0);
-            e.setId(1L);
-            return e;
-        });
-
-        ProfessionalEntity created = service.create(request);
-
-        assertNotNull(created);
-        assertEquals(1L, created.getId());
-        assertEquals(10L, created.getUserId());
-        assertEquals(2L, created.getSpecialtyId());
-        assertEquals(30, created.getAppointmentIntervalMinutes());
-        assertTrue(created.getActive());
-
-        verify(repository).save(any(ProfessionalEntity.class));
-    }
-
-    @Test
-    void testCreate_UserAlreadyRegisteredAsProfessional_ThrowsException() {
-        ProfessionalRequest request = new ProfessionalRequest(10L, 2L, 30);
-        when(repository.existsByUserId(10L)).thenReturn(true);
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> service.create(request));
-        assertEquals("El usuario ya esta registrado como profesional", ex.getMessage());
-        verify(repository, never()).save(any());
-    }
-
-    @Test
-    void testFindAll() {
-        when(repository.findAll()).thenReturn(List.of(sampleEntity));
-
-        List<ProfessionalEntity> list = service.findAll();
-
-        assertEquals(1, list.size());
-        assertEquals(1L, list.getFirst().getId());
-        verify(repository).findAll();
-    }
-
-    @Test
-    void testFindActive() {
-        when(repository.findByActiveTrue()).thenReturn(List.of(sampleEntity));
-
-        List<ProfessionalEntity> list = service.findActive();
-
-        assertEquals(1, list.size());
-        assertTrue(list.getFirst().getActive());
-        verify(repository).findByActiveTrue();
-    }
-
-    @Test
-    void testFindById_Found() {
-        when(repository.findById(1L)).thenReturn(Optional.of(sampleEntity));
-
-        ProfessionalEntity result = service.findById(1L);
-
-        assertNotNull(result);
-        assertEquals(1L, result.getId());
-        verify(repository).findById(1L);
-    }
-
-    @Test
-    void testFindById_NotFound() {
-        when(repository.findById(99L)).thenReturn(Optional.empty());
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> service.findById(99L));
-        assertEquals("Profesional no encontrado", ex.getMessage());
-    }
-
-    @Test
-    void testFindBySpecialty() {
-        when(repository.findBySpecialtyId(2L)).thenReturn(List.of(sampleEntity));
-
-        List<ProfessionalEntity> list = service.findBySpecialty(2L);
-
-        assertEquals(1, list.size());
-        assertEquals(2L, list.getFirst().getSpecialtyId());
-        verify(repository).findBySpecialtyId(2L);
-    }
-
-    private ProfessionalRegistrationRequest registrationRequest() {
-        return new ProfessionalRegistrationRequest(
-                "Carlos Perez", "cperez", "cperez@piedrazul.com",
-                "secreto123", 2L, 30);
-    }
-
-    @Test
-    void testRegister_CreatesUserWithProfessionalRoleAndProfessional() {
-        RoleEntity role = new RoleEntity();
-        role.setName("PROFESSIONAL");
-
+        service = new ProfessionalService(professionalRepository, specialtyRepository, userQuery, accountProvisioning);
+        when(userQuery.findByIds(anyCollection())).thenReturn(Map.of(5L, doctor));
+        when(userQuery.existsById(5L)).thenReturn(true);
         when(specialtyRepository.existsById(2L)).thenReturn(true);
-        when(userRepository.existsByUsername("cperez")).thenReturn(false);
-        when(userRepository.existsByEmail("cperez@piedrazul.com")).thenReturn(false);
-        when(roleRepository.findByName("PROFESSIONAL")).thenReturn(Optional.of(role));
-        when(keycloakAdminClient.createUser("cperez", "cperez@piedrazul.com", "Carlos Perez", "secreto123", "PROFESSIONAL")).thenReturn("kc-55");
-        when(userRepository.save(any(UserEntity.class))).thenAnswer(i -> {
-            UserEntity u = i.getArgument(0);
-            u.setId(55L);
-            return u;
+        when(specialtyRepository.findAllByIds(anyCollection())).thenReturn(List.of(new Specialty(2L, "Pediatria")));
+        when(professionalRepository.save(any(Professional.class))).thenAnswer(invocation -> {
+            Professional professional = invocation.getArgument(0);
+            if (professional.getId() == null) {
+                professional.setId(10L);
+            }
+            return professional;
         });
-        when(repository.save(any(ProfessionalEntity.class))).thenAnswer(i -> {
-            ProfessionalEntity e = i.getArgument(0);
-            e.setId(7L);
-            return e;
-        });
-
-        ProfessionalEntity created = service.register(registrationRequest());
-
-        assertEquals(7L, created.getId());
-        assertEquals(55L, created.getUserId());
-        assertEquals(30, created.getAppointmentIntervalMinutes());
-        assertTrue(created.getActive());
-
-        org.mockito.ArgumentCaptor<UserEntity> captor =
-                org.mockito.ArgumentCaptor.forClass(UserEntity.class);
-        verify(userRepository).save(captor.capture());
-        assertEquals("Carlos Perez", captor.getValue().getFullName());
-        assertEquals(KeycloakAdminClient.LOCAL_PASSWORD_PLACEHOLDER, captor.getValue().getPassword());
-        assertTrue(captor.getValue().getRoles().contains(role));
     }
 
     @Test
-    void testRegister_UsernameAlreadyExists_ThrowsException() {
-        when(specialtyRepository.existsById(2L)).thenReturn(true);
-        when(userRepository.existsByUsername("cperez")).thenReturn(true);
+    void create_ReturnsViewWithNameAndSpecialty() {
+        ProfessionalView view = service.create(new CreateProfessionalCommand(5L, 2L, 30));
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.register(registrationRequest()));
-
-        assertEquals("El nombre de usuario ya esta en uso", ex.getMessage());
-        verify(userRepository, never()).save(any());
-        verify(repository, never()).save(any());
+        assertEquals(10L, view.id());
+        assertEquals("Dra. Laura Gomez", view.fullName());
+        assertEquals("Pediatria", view.specialtyName());
+        assertTrue(view.active());
     }
 
     @Test
-    void testRegister_SpecialtyNotFound_ThrowsException() {
-        when(specialtyRepository.existsById(2L)).thenReturn(false);
+    void create_UserAlreadyProfessional_IsRejected() {
+        when(professionalRepository.existsByUserId(5L)).thenReturn(true);
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.register(registrationRequest()));
-
-        assertEquals("La especialidad seleccionada no existe", ex.getMessage());
+        assertThrows(BusinessRuleException.class, () -> service.create(new CreateProfessionalCommand(5L, 2L, 30)));
+        verify(professionalRepository, never()).save(any());
     }
 
     @Test
-    void testUpdateAppointmentInterval_Success() {
-        when(repository.findById(1L)).thenReturn(Optional.of(sampleEntity));
-        when(repository.save(any(ProfessionalEntity.class))).thenAnswer(i -> i.getArgument(0));
+    void register_CreatesProfessionalAccountAndProfessional() {
+        when(accountProvisioning.createAccount(any())).thenReturn(doctor);
 
-        ProfessionalEntity updated = service.updateAppointmentInterval(1L, 45);
+        ProfessionalView view = service.register(new RegisterProfessionalCommand(
+                "Dra. Laura Gomez", "medico1", "laura@mail.com", "secreto1", 2L, 30));
 
-        assertEquals(45, updated.getAppointmentIntervalMinutes());
-        verify(repository).save(sampleEntity);
+        assertEquals(5L, view.userId());
+        verify(accountProvisioning).createAccount(argThat(cmd -> cmd.role() == RoleName.PROFESSIONAL));
     }
 
     @Test
-    void testUpdateAppointmentInterval_OutOfRange_ThrowsException() {
-        assertThrows(IllegalArgumentException.class,
-                () -> service.updateAppointmentInterval(1L, 2));
-        assertThrows(IllegalArgumentException.class,
-                () -> service.updateAppointmentInterval(1L, 500));
-        verify(repository, never()).save(any());
+    void register_UnknownSpecialty_DoesNotCreateAccount() {
+        when(specialtyRepository.existsById(99L)).thenReturn(false);
+
+        assertThrows(BusinessRuleException.class, () -> service.register(new RegisterProfessionalCommand(
+                "Dra. Laura Gomez", "medico1", "laura@mail.com", "secreto1", 99L, 30)));
+        verifyNoInteractions(accountProvisioning);
     }
 
     @Test
-    void testUpdateAppointmentInterval_InactiveProfessional_ThrowsException() {
-        sampleEntity.setActive(false);
-        when(repository.findById(1L)).thenReturn(Optional.of(sampleEntity));
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.updateAppointmentInterval(1L, 45));
-
-        assertEquals("El profesional no se encuentra activo. No se puede modificar su configuracion.",
-                ex.getMessage());
-        verify(repository, never()).save(any());
+    void register_InvalidInterval_DoesNotCreateAccount() {
+        assertThrows(BusinessRuleException.class, () -> service.register(new RegisterProfessionalCommand(
+                "Dra. Laura Gomez", "medico1", "laura@mail.com", "secreto1", 2L, 1)));
+        verifyNoInteractions(accountProvisioning);
     }
 
     @Test
-    void testFindFullNamesByUserIds() {
-        UserEntity user = new UserEntity();
-        user.setId(10L);
-        user.setFullName("Carlos Perez");
-        when(userRepository.findAllById(List.of(10L))).thenReturn(List.of(user));
+    void register_SaveFails_DiscardsAccount() {
+        when(accountProvisioning.createAccount(any())).thenReturn(doctor);
+        when(professionalRepository.save(any())).thenThrow(new RuntimeException("BD caida"));
 
-        assertEquals("Carlos Perez", service.findFullNamesByUserIds(List.of(10L)).get(10L));
+        assertThrows(RuntimeException.class, () -> service.register(new RegisterProfessionalCommand(
+                "Dra. Laura Gomez", "medico1", "laura@mail.com", "secreto1", 2L, 30)));
+        verify(accountProvisioning).discardAccount(doctor);
+    }
+
+    @Test
+    void updateAppointmentInterval_Success() {
+        when(professionalRepository.findById(10L)).thenReturn(Optional.of(new Professional(10L, 5L, 2L, 30, true)));
+
+        assertEquals(45, service.updateAppointmentInterval(10L, 45).appointmentIntervalMinutes());
+    }
+
+    @Test
+    void updateAppointmentInterval_Inactive_IsRejected() {
+        when(professionalRepository.findById(10L)).thenReturn(Optional.of(new Professional(10L, 5L, 2L, 30, false)));
+
+        assertThrows(BusinessRuleException.class, () -> service.updateAppointmentInterval(10L, 45));
+        verify(professionalRepository, never()).save(any());
+    }
+
+    @Test
+    void findById_NotFound() {
+        when(professionalRepository.findById(99L)).thenReturn(Optional.empty());
+
+        assertThrows(NotFoundException.class, () -> service.findById(99L));
+    }
+
+    @Test
+    void findByIds_IndexesViewsById() {
+        when(professionalRepository.findAllByIds(any())).thenReturn(List.of(new Professional(10L, 5L, 2L, 30, true)));
+
+        Map<Long, ProfessionalView> views = service.findByIds(List.of(10L));
+
+        assertEquals("Dra. Laura Gomez", views.get(10L).displayName());
+    }
+
+    @Test
+    void displayName_FallsBackToIdWhenAccountIsMissing() {
+        ProfessionalView view = new ProfessionalView(10L, 5L, null, 2L, null, 30, true);
+
+        assertEquals("Profesional #10", view.displayName());
     }
 }

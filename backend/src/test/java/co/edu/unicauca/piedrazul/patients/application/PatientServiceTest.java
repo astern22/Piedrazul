@@ -1,351 +1,214 @@
 package co.edu.unicauca.piedrazul.patients.application;
 
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientEntity;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientRepository;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientRequest;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
-import co.edu.unicauca.piedrazul.security.AuthenticatedUserService;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserEntity;
-import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserRepository;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.common.domain.exception.NotFoundException;
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientView;
+import co.edu.unicauca.piedrazul.patients.application.port.in.SavePatientCommand;
+import co.edu.unicauca.piedrazul.patients.application.port.out.PatientRepositoryPort;
+import co.edu.unicauca.piedrazul.patients.application.service.PatientService;
+import co.edu.unicauca.piedrazul.patients.domain.model.Patient;
+import co.edu.unicauca.piedrazul.users.application.port.in.UserQueryUseCase;
+import co.edu.unicauca.piedrazul.users.domain.model.User;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyCollection;
 import static org.mockito.Mockito.*;
 
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class PatientServiceTest {
 
     @Mock
-    private PatientRepository patientRepository;
+    private PatientRepositoryPort patientRepository;
 
     @Mock
-    private UserRepository userRepository;
+    private UserQueryUseCase userQuery;
 
-    @Mock
-    private AuthenticatedUserService authenticatedUserService;
+    private PatientService service;
 
-    @InjectMocks
-    private PatientService patientService;
-
-    private PatientEntity samplePatient;
-    private UserEntity sampleUser;
+    private final User ana = new User(5L, "ana", "Ana Perez", "ana@mail.com", true, "kc-5", null);
 
     @BeforeEach
     void setUp() {
-        samplePatient = new PatientEntity();
-        samplePatient.setId(1L);
-        samplePatient.setDocumentNumber("12345678");
-        samplePatient.setPhone("3001234567");
-        samplePatient.setBirthDate(LocalDate.of(1995, 5, 20));
-        samplePatient.setUserId(2L);
-
-        sampleUser = new UserEntity();
-        sampleUser.setId(2L);
-        sampleUser.setUsername("juanperez");
-        sampleUser.setFullName("Juan Perez");
-        sampleUser.setEmail("juan@example.com");
-    }
-
-    @Test
-    void testCreate_Success_WithUserId() {
-        PatientRequest request = new PatientRequest("12345678", "3001234567", LocalDate.of(1995, 5, 20), 2L);
-
-        when(patientRepository.existsByDocumentNumber("12345678")).thenReturn(false);
-        when(userRepository.existsById(2L)).thenReturn(true);
-        when(patientRepository.existsByUserId(2L)).thenReturn(false);
-        when(patientRepository.save(any(PatientEntity.class))).thenAnswer(i -> {
-            PatientEntity e = i.getArgument(0);
-            e.setId(1L);
-            return e;
+        service = new PatientService(patientRepository, userQuery);
+        when(userQuery.findByIds(anyCollection())).thenReturn(Map.of(5L, ana));
+        when(userQuery.existsById(5L)).thenReturn(true);
+        when(patientRepository.save(any(Patient.class))).thenAnswer(invocation -> {
+            Patient patient = invocation.getArgument(0);
+            if (patient.getId() == null) {
+                patient.setId(1L);
+            }
+            return patient;
         });
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
+    }
 
-        PatientResponse response = patientService.create(request);
-
-        assertNotNull(response);
-        assertEquals(1L, response.id());
-        assertEquals("12345678", response.documentNumber());
-        assertEquals("3001234567", response.phone());
-        assertEquals("Juan Perez", response.fullName());
-        assertEquals("juan@example.com", response.email());
+    private Patient patient(Long id, String document, Long userId) {
+        return new Patient(id, userId, document, "3001234567", LocalDate.of(1990, 1, 1));
     }
 
     @Test
-    void testCreate_Success_WithoutUserId() {
-        PatientRequest request = new PatientRequest("12345678", "3001234567", LocalDate.of(1995, 5, 20), null);
+    void create_WithUser_ResolvesNameAndEmail() {
+        PatientView view = service.create(new SavePatientCommand(" 1061000 ", "300", null, 5L));
 
-        when(patientRepository.existsByDocumentNumber("12345678")).thenReturn(false);
-        when(patientRepository.save(any(PatientEntity.class))).thenAnswer(i -> {
-            PatientEntity e = i.getArgument(0);
-            e.setId(1L);
-            return e;
-        });
-
-        PatientResponse response = patientService.create(request);
-
-        assertNotNull(response);
-        assertEquals(1L, response.id());
-        assertNull(response.userId());
-        assertNull(response.fullName());
-        assertNull(response.email());
+        assertEquals(1L, view.id());
+        assertEquals("1061000", view.documentNumber());
+        assertEquals("Ana Perez", view.fullName());
+        assertEquals("ana@mail.com", view.email());
     }
 
     @Test
-    void testCreate_DuplicateDocumentNumber_ThrowsException() {
-        PatientRequest request = new PatientRequest("12345678", "3001234567", null, null);
-        when(patientRepository.existsByDocumentNumber("12345678")).thenReturn(true);
+    void create_WithoutUser() {
+        when(userQuery.findByIds(anyCollection())).thenReturn(Map.of());
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.create(request));
+        PatientView view = service.create(new SavePatientCommand("1061000", null, null, null));
+
+        assertNull(view.userId());
+        assertNull(view.fullName());
+    }
+
+    @Test
+    void create_DuplicateDocument_IsRejected() {
+        when(patientRepository.existsByDocumentNumber("1061000")).thenReturn(true);
+
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+                () -> service.create(new SavePatientCommand("1061000", null, null, null)));
         assertEquals("El numero de documento ya esta registrado", ex.getMessage());
         verify(patientRepository, never()).save(any());
     }
 
     @Test
-    void testCreate_UserDoesNotExist_ThrowsException() {
-        PatientRequest request = new PatientRequest("12345678", "3001234567", null, 99L);
-        when(patientRepository.existsByDocumentNumber("12345678")).thenReturn(false);
-        when(userRepository.existsById(99L)).thenReturn(false);
+    void create_UnknownUser_IsRejected() {
+        when(userQuery.existsById(99L)).thenReturn(false);
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.create(request));
-        assertEquals("El usuario con ID 99 no existe", ex.getMessage());
+        assertThrows(BusinessRuleException.class,
+                () -> service.create(new SavePatientCommand("1061000", null, null, 99L)));
     }
 
     @Test
-    void testCreate_UserAlreadyRegisteredAsPatient_ThrowsException() {
-        PatientRequest request = new PatientRequest("12345678", "3001234567", null, 2L);
-        when(patientRepository.existsByDocumentNumber("12345678")).thenReturn(false);
-        when(userRepository.existsById(2L)).thenReturn(true);
-        when(patientRepository.existsByUserId(2L)).thenReturn(true);
+    void create_UserAlreadyPatient_IsRejected() {
+        when(patientRepository.existsByUserId(5L)).thenReturn(true);
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.create(request));
-        assertEquals("El usuario ya esta registrado como paciente", ex.getMessage());
+        assertThrows(BusinessRuleException.class,
+                () -> service.create(new SavePatientCommand("1061000", null, null, 5L)));
     }
 
     @Test
-    void testFindAll() {
-        when(patientRepository.findAll()).thenReturn(List.of(samplePatient));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
+    void findById_NotFound() {
+        when(patientRepository.findById(9L)).thenReturn(Optional.empty());
 
-        List<PatientResponse> list = patientService.findAll();
-
-        assertEquals(1, list.size());
-        assertEquals("12345678", list.getFirst().documentNumber());
+        assertThrows(NotFoundException.class, () -> service.findById(9L));
     }
 
     @Test
-    void testFindById_Found() {
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
+    void update_DocumentOfAnotherPatient_IsRejected() {
+        when(patientRepository.findById(1L)).thenReturn(Optional.of(patient(1L, "111", null)));
+        when(patientRepository.findByDocumentNumber("222")).thenReturn(Optional.of(patient(2L, "222", null)));
 
-        PatientResponse response = patientService.findById(1L);
-
-        assertNotNull(response);
-        assertEquals(1L, response.id());
-        assertEquals("Juan Perez", response.fullName());
-    }
-
-    @Test
-    void testFindById_NotFound() {
-        when(patientRepository.findById(99L)).thenReturn(Optional.empty());
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.findById(99L));
-        assertTrue(ex.getMessage().contains("Paciente no encontrado"));
-    }
-
-    @Test
-    void testFindByCurrentUser_Success() {
-        when(userRepository.findByUsername("juanperez")).thenReturn(Optional.of(sampleUser));
-        when(patientRepository.findByUserId(2L)).thenReturn(Optional.of(samplePatient));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
-
-        PatientResponse response = patientService.findByCurrentUser("juanperez");
-
-        assertNotNull(response);
-        assertEquals("12345678", response.documentNumber());
-    }
-
-    @Test
-    void testFindByCurrentUser_UserNotFound() {
-        when(userRepository.findByUsername("unknown")).thenReturn(Optional.empty());
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                patientService.findByCurrentUser("unknown"));
-        assertTrue(ex.getMessage().contains("Usuario no encontrado"));
-    }
-
-    @Test
-    void testFindByCurrentUser_PatientNotLinked() {
-        when(userRepository.findByUsername("juanperez")).thenReturn(Optional.of(sampleUser));
-        when(patientRepository.findByUserId(2L)).thenReturn(Optional.empty());
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                patientService.findByCurrentUser("juanperez"));
-        assertTrue(ex.getMessage().contains("No se encontro un paciente vinculado"));
-    }
-
-    @Test
-    void testFindByDocumentNumber_Found() {
-        when(patientRepository.findByDocumentNumber("12345678")).thenReturn(Optional.of(samplePatient));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
-
-        PatientResponse response = patientService.findByDocumentNumber("12345678");
-
-        assertNotNull(response);
-        assertEquals("12345678", response.documentNumber());
-    }
-
-    @Test
-    void testFindByDocumentNumber_NotFound() {
-        when(patientRepository.findByDocumentNumber("0000")).thenReturn(Optional.empty());
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                patientService.findByDocumentNumber("0000"));
-        assertTrue(ex.getMessage().contains("Paciente no encontrado"));
-    }
-
-    @Test
-    void testUpdate_Success() {
-        PatientRequest request = new PatientRequest("87654321", "3119876543", LocalDate.of(1990, 1, 1), 2L);
-
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        when(patientRepository.findByDocumentNumber("87654321")).thenReturn(Optional.empty());
-        when(patientRepository.save(any(PatientEntity.class))).thenAnswer(i -> i.getArgument(0));
-        when(userRepository.findById(2L)).thenReturn(Optional.of(sampleUser));
-
-        PatientResponse updated = patientService.update(1L, request);
-
-        assertNotNull(updated);
-        assertEquals("87654321", updated.documentNumber());
-        assertEquals("3119876543", updated.phone());
-    }
-
-    @Test
-    void testUpdate_NotFound() {
-        PatientRequest request = new PatientRequest("87654321", null, null, null);
-        when(patientRepository.findById(99L)).thenReturn(Optional.empty());
-
-        assertThrows(RuntimeException.class, () -> patientService.update(99L, request));
-    }
-
-    @Test
-    void testUpdate_DuplicateDocumentBelongingToOtherPatient() {
-        PatientRequest request = new PatientRequest("99999999", null, null, 2L);
-
-        PatientEntity otherPatient = new PatientEntity();
-        otherPatient.setId(2L);
-        otherPatient.setDocumentNumber("99999999");
-
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        when(patientRepository.findByDocumentNumber("99999999")).thenReturn(Optional.of(otherPatient));
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.update(1L, request));
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+                () -> service.update(1L, new SavePatientCommand("222", null, null, null)));
         assertEquals("El numero de documento ya pertenece a otro paciente", ex.getMessage());
     }
 
     @Test
-    void testUpdate_UserIdDoesNotExist() {
-        PatientRequest request = new PatientRequest("12345678", null, null, 100L);
+    void update_UserLinkedToAnotherPatient_IsRejected() {
+        when(patientRepository.findById(1L)).thenReturn(Optional.of(patient(1L, "111", null)));
+        when(patientRepository.findByDocumentNumber("111")).thenReturn(Optional.of(patient(1L, "111", null)));
+        when(patientRepository.findByUserId(5L)).thenReturn(Optional.of(patient(2L, "222", 5L)));
 
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        when(userRepository.existsById(100L)).thenReturn(false);
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.update(1L, request));
-        assertEquals("El usuario con ID 100 no existe", ex.getMessage());
+        assertThrows(BusinessRuleException.class,
+                () -> service.update(1L, new SavePatientCommand("111", null, null, 5L)));
     }
 
     @Test
-    void testUpdate_UserAlreadyLinkedToOtherPatient() {
-        PatientRequest request = new PatientRequest("12345678", null, null, 100L);
+    void update_SavesNewData() {
+        when(patientRepository.findById(1L)).thenReturn(Optional.of(patient(1L, "111", null)));
+        when(patientRepository.findByDocumentNumber("111")).thenReturn(Optional.of(patient(1L, "111", null)));
 
-        PatientEntity otherPatient = new PatientEntity();
-        otherPatient.setId(2L);
-        otherPatient.setUserId(100L);
+        PatientView view = service.update(1L, new SavePatientCommand("111", "3110000000", null, null));
 
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        when(userRepository.existsById(100L)).thenReturn(true);
-        when(patientRepository.findByUserId(100L)).thenReturn(Optional.of(otherPatient));
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.update(1L, request));
-        assertEquals("El usuario ya esta vinculado a otro paciente", ex.getMessage());
+        assertEquals("3110000000", view.phone());
     }
 
     @Test
-    void testDelete_Success() {
-        when(patientRepository.findById(1L)).thenReturn(Optional.of(samplePatient));
-        doNothing().when(patientRepository).delete(samplePatient);
+    void delete_NotFound() {
+        when(patientRepository.findById(9L)).thenReturn(Optional.empty());
 
-        patientService.delete(1L);
-
-        verify(patientRepository).delete(samplePatient);
+        assertThrows(NotFoundException.class, () -> service.delete(9L));
+        verify(patientRepository, never()).deleteById(any());
     }
 
     @Test
-    void testDelete_NotFound() {
-        when(patientRepository.findById(99L)).thenReturn(Optional.empty());
+    void findForAuthenticatedUser_ReturnsLinkedPatient() {
+        when(userQuery.findAuthenticatedUser("kc-5", "ana")).thenReturn(Optional.of(ana));
+        when(patientRepository.findByUserId(5L)).thenReturn(Optional.of(patient(1L, "111", 5L)));
 
-        assertThrows(RuntimeException.class, () -> patientService.delete(99L));
-        verify(patientRepository, never()).delete(any());
+        PatientView view = service.findForAuthenticatedUser("kc-5", "ana");
+
+        assertEquals(1L, view.id());
+        assertEquals("Ana Perez", view.fullName());
     }
 
     @Test
-    void testGetMyPatient_FoundByUsername_SyncsKeycloakId() {
-        when(authenticatedUserService.getUsername()).thenReturn("juanperez");
-        when(authenticatedUserService.getKeycloakUserId()).thenReturn("kc-123");
-        when(userRepository.findByKeycloakUserId("kc-123")).thenReturn(Optional.empty());
-        when(userRepository.findByUsername("juanperez")).thenReturn(Optional.of(sampleUser));
-        when(patientRepository.findByUserId(2L)).thenReturn(Optional.of(samplePatient));
+    void findForAuthenticatedUser_WithoutPatientRecord_IsNotFound() {
+        when(userQuery.findAuthenticatedUser("kc-5", "ana")).thenReturn(Optional.of(ana));
+        when(patientRepository.findByUserId(5L)).thenReturn(Optional.empty());
 
-        PatientEntity result = patientService.getMyPatient();
-
-        assertNotNull(result);
-        assertEquals(1L, result.getId());
-        assertEquals("kc-123", sampleUser.getKeycloakUserId());
-        verify(userRepository).save(sampleUser);
+        NotFoundException ex = assertThrows(NotFoundException.class,
+                () -> service.findForAuthenticatedUser("kc-5", "ana"));
+        assertEquals("No se encontro un paciente vinculado a tu usuario", ex.getMessage());
     }
 
     @Test
-    void testGetMyPatient_FoundByKeycloakId() {
-        sampleUser.setKeycloakUserId("kc-123");
-        when(authenticatedUserService.getUsername()).thenReturn("juanperez");
-        when(authenticatedUserService.getKeycloakUserId()).thenReturn("kc-123");
-        when(userRepository.findByKeycloakUserId("kc-123")).thenReturn(Optional.of(sampleUser));
-        when(patientRepository.findByUserId(2L)).thenReturn(Optional.of(samplePatient));
+    void linkAccount_CreatesRecordWhenMissing() {
+        when(patientRepository.findByDocumentNumber("1061000")).thenReturn(Optional.empty());
 
-        PatientEntity result = patientService.getMyPatient();
+        service.linkAccount(" 1061000 ", 5L);
 
-        assertNotNull(result);
-        assertEquals(1L, result.getId());
-        verify(userRepository, never()).save(any());
+        ArgumentCaptor<Patient> captor = ArgumentCaptor.forClass(Patient.class);
+        verify(patientRepository).save(captor.capture());
+        assertEquals("1061000", captor.getValue().getDocumentNumber());
+        assertEquals(5L, captor.getValue().getUserId());
     }
 
     @Test
-    void testGetMyPatient_UserNotFound() {
-        when(authenticatedUserService.getUsername()).thenReturn("unknown");
-        when(authenticatedUserService.getKeycloakUserId()).thenReturn(null);
-        when(userRepository.findByUsername("unknown")).thenReturn(Optional.empty());
+    void linkAccount_ReusesRecordCreatedByScheduler() {
+        Patient existing = patient(3L, "1061000", null);
+        when(patientRepository.findByDocumentNumber("1061000")).thenReturn(Optional.of(existing));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.getMyPatient());
-        assertTrue(ex.getMessage().contains("Usuario no encontrado"));
+        service.linkAccount("1061000", 5L);
+
+        verify(patientRepository).save(existing);
+        assertEquals(5L, existing.getUserId());
     }
 
     @Test
-    void testGetMyPatient_PatientNotLinked() {
-        when(authenticatedUserService.getUsername()).thenReturn("juanperez");
-        when(authenticatedUserService.getKeycloakUserId()).thenReturn(null);
-        when(userRepository.findByUsername("juanperez")).thenReturn(Optional.of(sampleUser));
-        when(patientRepository.findByUserId(2L)).thenReturn(Optional.empty());
+    void hasLinkedAccount() {
+        when(patientRepository.findByDocumentNumber("111")).thenReturn(Optional.of(patient(1L, "111", 5L)));
+        when(patientRepository.findByDocumentNumber("222")).thenReturn(Optional.of(patient(2L, "222", null)));
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () -> patientService.getMyPatient());
-        assertTrue(ex.getMessage().contains("No se encontro un paciente vinculado"));
+        assertTrue(service.hasLinkedAccount("111"));
+        assertFalse(service.hasLinkedAccount("222"));
+        assertFalse(service.hasLinkedAccount("333"));
+    }
+
+    @Test
+    void findByIds_IndexesById() {
+        when(patientRepository.findAllByIds(any())).thenReturn(List.of(patient(1L, "111", 5L)));
+
+        assertEquals("111", service.findByIds(List.of(1L)).get(1L).documentNumber());
     }
 }

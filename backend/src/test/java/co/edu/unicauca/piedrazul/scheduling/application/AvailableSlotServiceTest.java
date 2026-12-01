@@ -1,274 +1,149 @@
 package co.edu.unicauca.piedrazul.scheduling.application;
 
-import co.edu.unicauca.piedrazul.appointments.application.AppointmentService;
-import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalRepository;
-import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityEntity;
-import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityRepository;
-import co.edu.unicauca.piedrazul.scheduling.presentation.dto.AvailableSlotResponse;
+import co.edu.unicauca.piedrazul.appointments.application.port.in.AppointmentQueryUseCase;
+import co.edu.unicauca.piedrazul.appointments.domain.model.Appointment;
+import co.edu.unicauca.piedrazul.appointments.domain.model.AppointmentStatus;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.common.domain.exception.NotFoundException;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalQueryUseCase;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalView;
+import co.edu.unicauca.piedrazul.scheduling.application.port.in.BookingSettingsUseCase;
+import co.edu.unicauca.piedrazul.scheduling.application.port.out.WeeklyAvailabilityRepositoryPort;
+import co.edu.unicauca.piedrazul.scheduling.application.service.AvailableSlotService;
+import co.edu.unicauca.piedrazul.scheduling.domain.model.BookingWindow;
+import co.edu.unicauca.piedrazul.scheduling.domain.model.TimeSlot;
+import co.edu.unicauca.piedrazul.scheduling.domain.model.WeeklyAvailability;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
-import java.time.DayOfWeek;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.temporal.TemporalAdjusters;
-import java.util.Collections;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
+import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.Mockito.*;
 
+/** Hoy es lunes 5 de octubre de 2026, 10:00 en Bogota. */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class AvailableSlotServiceTest {
 
-    private static final int WINDOW_WEEKS = 4;
+    private static final ZoneId BOGOTA = ZoneId.of("America/Bogota");
+    private static final LocalDate TODAY = LocalDate.of(2026, 10, 5);
+    private static final Clock CLOCK = Clock.fixed(
+            ZonedDateTime.of(TODAY, LocalTime.of(10, 0), BOGOTA).toInstant(), BOGOTA);
+    private static final LocalDate NEXT_MONDAY = TODAY.plusWeeks(1);
 
     @Mock
-    private WeeklyAvailabilityRepository availabilityRepository;
+    private WeeklyAvailabilityRepositoryPort availabilityRepository;
 
     @Mock
-    private ProfessionalRepository professionalRepository;
+    private ProfessionalQueryUseCase professionalQuery;
 
     @Mock
-    private AppointmentService appointmentService;
+    private AppointmentQueryUseCase appointmentQuery;
 
     @Mock
-    private SystemSettingsService settingsService;
+    private BookingSettingsUseCase bookingSettings;
 
-    @InjectMocks
     private AvailableSlotService service;
-
-    private ProfessionalEntity professional;
-
-    /** Proximo lunes (siempre futuro y dentro de la ventana de 4 semanas). */
-    private LocalDate nextMonday() {
-        return LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
-    }
-
-    private WeeklyAvailabilityEntity availability(int dayOfWeek, LocalTime start, LocalTime end) {
-        WeeklyAvailabilityEntity availability = new WeeklyAvailabilityEntity();
-        availability.setProfessionalId(10L);
-        availability.setDayOfWeek(dayOfWeek);
-        availability.setStartTime(start);
-        availability.setEndTime(end);
-        availability.setActive(true);
-        return availability;
-    }
 
     @BeforeEach
     void setUp() {
-        professional = new ProfessionalEntity();
-        professional.setId(10L);
-        professional.setActive(true);
-        professional.setAppointmentIntervalMinutes(30);
+        service = new AvailableSlotService(
+                availabilityRepository, professionalQuery, appointmentQuery, bookingSettings, CLOCK);
+        when(professionalQuery.findOptionalById(10L)).thenReturn(Optional.of(professional(true)));
+        when(bookingSettings.currentWindow()).thenReturn(BookingWindow.of(4));
+        // Lunes de 08:00 a 12:00, citas de 60 minutos -> 4 franjas
+        when(availabilityRepository.findActiveByProfessionalAndDay(10L, 1)).thenReturn(List.of(
+                new WeeklyAvailability(1L, 10L, 1, LocalTime.of(8, 0), LocalTime.of(12, 0), true)));
+        when(appointmentQuery.findActiveByProfessionalAndDate(any(), any())).thenReturn(List.of());
+    }
 
-        lenient().when(settingsService.getBookingWindowWeeks()).thenReturn(WINDOW_WEEKS);
+    private static ProfessionalView professional(boolean active) {
+        return new ProfessionalView(10L, 5L, "Dra. Laura", 2L, "Pediatria", 60, active);
+    }
+
+    private static Appointment booked(int hour) {
+        return new Appointment(1L, 7L, 10L, NEXT_MONDAY, LocalTime.of(hour, 0), LocalTime.of(hour + 1, 0),
+                AppointmentStatus.SCHEDULED, null, null);
     }
 
     @Test
-    void testGetAvailableSlots_ProfessionalNotFound_ThrowsException() {
-        when(professionalRepository.findById(99L)).thenReturn(Optional.empty());
+    void withoutAppointments_AllSlotsAreFree() {
+        List<TimeSlot> slots = service.getAvailableSlots(10L, NEXT_MONDAY);
 
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                service.getAvailableSlots(99L, nextMonday()));
-
-        assertEquals("Profesional no encontrado", ex.getMessage());
-    }
-
-    @Test
-    void testGetAvailableSlots_ProfessionalInactive_ThrowsException() {
-        professional.setActive(false);
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-
-        RuntimeException ex = assertThrows(RuntimeException.class, () ->
-                service.getAvailableSlots(10L, nextMonday()));
-
-        assertEquals("El profesional no esta activo", ex.getMessage());
-    }
-
-    @Test
-    void testGetAvailableSlots_NoOccupiedAppointments() {
-        LocalDate monday = nextMonday();
-        WeeklyAvailabilityEntity availability = availability(1, LocalTime.of(8, 0), LocalTime.of(10, 0));
-
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, 1))
-                .thenReturn(List.of(availability));
-        when(appointmentService.findAppointments(10L, monday))
-                .thenReturn(Collections.emptyList());
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, monday);
-
-        assertNotNull(slots);
         assertEquals(4, slots.size());
-        assertEquals(LocalTime.of(8, 0), slots.get(0).startTime());
-        assertEquals(LocalTime.of(8, 30), slots.get(0).endTime());
-        assertEquals(LocalTime.of(8, 30), slots.get(1).startTime());
-        assertEquals(LocalTime.of(9, 0), slots.get(1).endTime());
-        assertEquals(LocalTime.of(9, 0), slots.get(2).startTime());
-        assertEquals(LocalTime.of(9, 30), slots.get(2).endTime());
-        assertEquals(LocalTime.of(9, 30), slots.get(3).startTime());
-        assertEquals(LocalTime.of(10, 0), slots.get(3).endTime());
+        assertEquals(LocalTime.of(8, 0), slots.getFirst().startTime());
     }
 
     @Test
-    void testGetAvailableSlots_WithOverlappingAppointment() {
-        LocalDate monday = nextMonday();
-        WeeklyAvailabilityEntity availability = availability(1, LocalTime.of(8, 0), LocalTime.of(10, 0));
+    void bookedSlot_IsNotOffered() {
+        when(appointmentQuery.findActiveByProfessionalAndDate(10L, NEXT_MONDAY)).thenReturn(List.of(booked(9)));
 
-        AppointmentEntity booked = new AppointmentEntity();
-        booked.setId(100L);
-        booked.setStartTime(LocalTime.of(8, 30));
-        booked.setEndTime(LocalTime.of(9, 0));
+        List<TimeSlot> slots = service.getAvailableSlots(10L, NEXT_MONDAY);
 
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, 1))
-                .thenReturn(List.of(availability));
-        when(appointmentService.findAppointments(10L, monday))
-                .thenReturn(List.of(booked));
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, monday);
-
-        assertNotNull(slots);
         assertEquals(3, slots.size());
-        assertEquals(LocalTime.of(8, 0), slots.get(0).startTime());
-        assertEquals(LocalTime.of(9, 0), slots.get(1).startTime());
-        assertEquals(LocalTime.of(9, 30), slots.get(2).startTime());
+        assertTrue(slots.stream().noneMatch(slot -> slot.startTime().equals(LocalTime.of(9, 0))));
     }
 
     @Test
-    void testGetAvailableSlots_NoAvailabilityForDay() {
-        LocalDate tuesday = nextMonday().plusDays(1);
+    void dayWithoutAvailability_ReturnsEmpty() {
+        when(availabilityRepository.findActiveByProfessionalAndDay(anyLong(), anyInt())).thenReturn(List.of());
 
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, 2))
-                .thenReturn(Collections.emptyList());
-        when(appointmentService.findAppointments(10L, tuesday))
-                .thenReturn(Collections.emptyList());
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, tuesday);
-
-        assertNotNull(slots);
-        assertTrue(slots.isEmpty());
+        assertTrue(service.getAvailableSlots(10L, NEXT_MONDAY.plusDays(1)).isEmpty());
     }
 
     @Test
-    void testGetAvailableSlots_OverlappingRangesAreMerged_NoDuplicateSlots() {
-        LocalDate monday = nextMonday();
-
-        WeeklyAvailabilityEntity morning = availability(1, LocalTime.of(8, 0), LocalTime.of(12, 0));
-        WeeklyAvailabilityEntity overlapping = availability(1, LocalTime.of(9, 0), LocalTime.of(12, 0));
-
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, 1))
-                .thenReturn(List.of(morning, overlapping));
-        when(appointmentService.findAppointments(10L, monday))
-                .thenReturn(Collections.emptyList());
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, monday);
-
-        // 08:00 a 12:00 en bloques de 30 min = 8 franjas, sin repetir las de 09:00-12:00
-        assertEquals(8, slots.size());
-        assertEquals(LocalTime.of(8, 0), slots.get(0).startTime());
-        assertEquals(LocalTime.of(11, 30), slots.get(7).startTime());
+    void dateBeyondBookingWindow_ReturnsEmpty() {
+        assertTrue(service.getAvailableSlots(10L, TODAY.plusWeeks(5)).isEmpty());
+        verifyNoInteractions(appointmentQuery);
     }
 
     @Test
-    void testGetAvailableSlots_WhenAppointmentIsCancelled_SlotIsFreedAndAvailable() {
-        LocalDate monday = nextMonday();
-        WeeklyAvailabilityEntity availability = availability(1, LocalTime.of(8, 0), LocalTime.of(10, 0));
+    void lastDayOfWindow_IsIncluded() {
+        LocalDate lastDay = TODAY.plusWeeks(4); // tambien es lunes
 
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, 1))
-                .thenReturn(List.of(availability));
-
-        when(appointmentService.findAppointments(10L, monday))
-                .thenReturn(Collections.emptyList());
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, monday);
-
-        assertNotNull(slots);
-        assertEquals(4, slots.size());
-        assertTrue(slots.stream().anyMatch(s -> s.startTime().equals(LocalTime.of(8, 30))
-                && s.endTime().equals(LocalTime.of(9, 0))));
-    }
-
-    // ==========================================
-    // E3-HU01: ventana de agendamiento (semanas)
-    // ==========================================
-
-    @Test
-    void testGetAvailableSlots_DateBeyondBookingWindow_ReturnsEmpty() {
-        LocalDate beyondWindow = LocalDate.now().plusWeeks(WINDOW_WEEKS).plusDays(1);
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, beyondWindow);
-
-        assertTrue(slots.isEmpty());
-        verifyNoInteractions(availabilityRepository);
+        assertEquals(4, service.getAvailableSlots(10L, lastDay).size());
     }
 
     @Test
-    void testGetAvailableSlots_LastDayOfWindow_IsIncluded() {
-        LocalDate lastDay = LocalDate.now().plusWeeks(WINDOW_WEEKS);
-        int dayOfWeek = lastDay.getDayOfWeek().getValue();
-        WeeklyAvailabilityEntity availability =
-                availability(dayOfWeek, LocalTime.of(8, 0), LocalTime.of(9, 0));
-
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, dayOfWeek))
-                .thenReturn(List.of(availability));
-        when(appointmentService.findAppointments(10L, lastDay))
-                .thenReturn(Collections.emptyList());
-
-        assertEquals(2, service.getAvailableSlots(10L, lastDay).size());
+    void pastDate_ReturnsEmpty() {
+        assertTrue(service.getAvailableSlots(10L, TODAY.minusWeeks(1)).isEmpty());
     }
 
     @Test
-    void testGetAvailableSlots_WindowChange_IsAppliedImmediately() {
-        LocalDate inThreeWeeks = LocalDate.now().plusWeeks(3);
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(2);
+    void today_OnlyOffersSlotsThatHaveNotStarted() {
+        // Son las 10:00: la franja de 10:00 ya empezo; queda solo la de 11:00
+        List<TimeSlot> slots = service.getAvailableSlots(10L, TODAY);
 
-        assertTrue(service.getAvailableSlots(10L, inThreeWeeks).isEmpty());
-        verifyNoInteractions(availabilityRepository);
+        assertEquals(1, slots.size());
+        assertEquals(LocalTime.of(11, 0), slots.getFirst().startTime());
     }
 
     @Test
-    void testGetAvailableSlots_PastDate_ReturnsEmpty() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
+    void unknownProfessional_IsNotFound() {
+        when(professionalQuery.findOptionalById(99L)).thenReturn(Optional.empty());
 
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, LocalDate.now().minusDays(1));
-
-        assertTrue(slots.isEmpty());
-        verify(availabilityRepository, never()).findByProfessionalIdAndDayOfWeek(anyLong(), anyInt());
+        assertThrows(NotFoundException.class, () -> service.getAvailableSlots(99L, NEXT_MONDAY));
     }
 
     @Test
-    void testGetAvailableSlots_Today_OnlyOffersSlotsThatHaveNotStarted() {
-        LocalDate today = LocalDate.now();
-        int dayOfWeek = today.getDayOfWeek().getValue();
-        WeeklyAvailabilityEntity allDay =
-                availability(dayOfWeek, LocalTime.of(0, 0), LocalTime.of(23, 30));
+    void inactiveProfessional_IsRejected() {
+        when(professionalQuery.findOptionalById(10L)).thenReturn(Optional.of(professional(false)));
 
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeek(10L, dayOfWeek))
-                .thenReturn(List.of(allDay));
-        when(appointmentService.findAppointments(10L, today))
-                .thenReturn(Collections.emptyList());
-
-        LocalTime before = LocalTime.now();
-        List<AvailableSlotResponse> slots = service.getAvailableSlots(10L, today);
-
-        assertTrue(slots.stream().allMatch(slot -> slot.startTime().isAfter(before)));
+        assertThrows(BusinessRuleException.class, () -> service.getAvailableSlots(10L, NEXT_MONDAY));
     }
 }

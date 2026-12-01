@@ -1,174 +1,139 @@
 package co.edu.unicauca.piedrazul.scheduling.application;
 
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalRepository;
-import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityEntity;
-import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityRepository;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalQueryUseCase;
+import co.edu.unicauca.piedrazul.professionals.application.port.in.ProfessionalView;
+import co.edu.unicauca.piedrazul.scheduling.application.port.in.BookingSettingsUseCase;
+import co.edu.unicauca.piedrazul.scheduling.application.port.out.WeeklyAvailabilityRepositoryPort;
+import co.edu.unicauca.piedrazul.scheduling.application.service.BookingRulesService;
+import co.edu.unicauca.piedrazul.scheduling.domain.model.BookingWindow;
+import co.edu.unicauca.piedrazul.scheduling.domain.model.WeeklyAvailability;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.mockito.junit.jupiter.MockitoSettings;
+import org.mockito.quality.Strictness;
 
-import java.time.DayOfWeek;
+import java.time.Clock;
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.time.temporal.TemporalAdjusters;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
 import java.util.List;
 import java.util.Optional;
 
 import static org.junit.jupiter.api.Assertions.*;
-import static org.mockito.Mockito.*;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.Mockito.when;
 
-/**
- * E3-HU02: el agendamiento solo se acepta en franjas reales de la disponibilidad
- * del profesional, de un profesional activo y dentro de la ventana de agendamiento.
- */
+/** Reglas para agendar. Hoy es lunes 5 de octubre de 2026, 10:00 en Bogota. */
 @ExtendWith(MockitoExtension.class)
+@MockitoSettings(strictness = Strictness.LENIENT)
 class BookingRulesServiceTest {
 
-    @Mock
-    private ProfessionalRepository professionalRepository;
+    private static final ZoneId BOGOTA = ZoneId.of("America/Bogota");
+    private static final LocalDate TODAY = LocalDate.of(2026, 10, 5);
+    private static final Clock CLOCK = Clock.fixed(
+            ZonedDateTime.of(TODAY, LocalTime.of(10, 0), BOGOTA).toInstant(), BOGOTA);
+    private static final LocalDate NEXT_MONDAY = TODAY.plusWeeks(1);
 
     @Mock
-    private WeeklyAvailabilityRepository availabilityRepository;
+    private ProfessionalQueryUseCase professionalQuery;
 
     @Mock
-    private SystemSettingsService settingsService;
+    private WeeklyAvailabilityRepositoryPort availabilityRepository;
 
-    @InjectMocks
+    @Mock
+    private BookingSettingsUseCase bookingSettings;
+
     private BookingRulesService service;
-
-    private ProfessionalEntity professional;
-
-    private LocalDate nextMonday() {
-        return LocalDate.now().with(TemporalAdjusters.next(DayOfWeek.MONDAY));
-    }
-
-    private WeeklyAvailabilityEntity mondayMorning() {
-        WeeklyAvailabilityEntity availability = new WeeklyAvailabilityEntity();
-        availability.setProfessionalId(10L);
-        availability.setDayOfWeek(1);
-        availability.setStartTime(LocalTime.of(8, 0));
-        availability.setEndTime(LocalTime.of(12, 0));
-        availability.setActive(true);
-        return availability;
-    }
 
     @BeforeEach
     void setUp() {
-        professional = new ProfessionalEntity();
-        professional.setId(10L);
-        professional.setActive(true);
-        professional.setAppointmentIntervalMinutes(30);
+        service = new BookingRulesService(professionalQuery, availabilityRepository, bookingSettings, CLOCK);
+        when(professionalQuery.findOptionalById(10L)).thenReturn(Optional.of(professional(true)));
+        when(bookingSettings.currentWindow()).thenReturn(BookingWindow.of(4));
+        // Lunes de 08:00 a 12:00, citas de 30 minutos
+        when(availabilityRepository.findActiveByProfessionalAndDay(10L, 1)).thenReturn(List.of(
+                new WeeklyAvailability(1L, 10L, 1, LocalTime.of(8, 0), LocalTime.of(12, 0), true)));
+        when(availabilityRepository.findActiveByProfessionalAndDay(anyLong(), anyInt()))
+                .thenAnswer(invocation -> invocation.getArgument(1, Integer.class) == 1
+                        ? List.of(new WeeklyAvailability(1L, 10L, 1, LocalTime.of(8, 0), LocalTime.of(12, 0), true))
+                        : List.of());
+    }
+
+    private static ProfessionalView professional(boolean active) {
+        return new ProfessionalView(10L, 5L, "Dra. Laura", 2L, "Pediatria", 30, active);
+    }
+
+    private void validate(LocalDate date, int startHour, int startMinute, int endHour, int endMinute) {
+        service.validateBookable(10L, date,
+                LocalTime.of(startHour, startMinute), LocalTime.of(endHour, endMinute));
     }
 
     @Test
-    void testValidSlot_IsAccepted() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeekAndActiveTrue(10L, 1))
-                .thenReturn(List.of(mondayMorning()));
-
-        assertDoesNotThrow(() -> service.validateBookable(
-                10L, nextMonday(), LocalTime.of(9, 0), LocalTime.of(9, 30)));
+    void validSlot_IsAccepted() {
+        assertDoesNotThrow(() -> validate(NEXT_MONDAY, 9, 0, 9, 30));
     }
 
     @Test
-    void testProfessionalNotFound_IsRejected() {
-        when(professionalRepository.findById(99L)).thenReturn(Optional.empty());
+    void unknownProfessional_IsRejected() {
+        when(professionalQuery.findOptionalById(10L)).thenReturn(Optional.empty());
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(99L, nextMonday(), LocalTime.of(9, 0), LocalTime.of(9, 30)));
-
-        assertEquals("El profesional seleccionado no existe.", ex.getMessage());
+        assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY, 9, 0, 9, 30));
     }
 
     @Test
-    void testInactiveProfessional_IsRejected() {
-        professional.setActive(false);
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
+    void inactiveProfessional_IsRejected() {
+        when(professionalQuery.findOptionalById(10L)).thenReturn(Optional.of(professional(false)));
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, nextMonday(), LocalTime.of(9, 0), LocalTime.of(9, 30)));
-
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY, 9, 0, 9, 30));
         assertEquals("El profesional seleccionado no se encuentra activo.", ex.getMessage());
     }
 
     @Test
-    void testDateBeyondBookingWindow_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-
-        LocalDate beyond = LocalDate.now().plusWeeks(4).plusDays(1);
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, beyond, LocalTime.of(9, 0), LocalTime.of(9, 30)));
-
-        assertTrue(ex.getMessage().contains("4 semanas"));
+    void dateBeyondBookingWindow_IsRejected() {
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class,
+                () -> validate(TODAY.plusWeeks(5), 9, 0, 9, 30));
+        assertEquals("Solo se pueden agendar citas con hasta 4 semanas de anticipacion.", ex.getMessage());
     }
 
     @Test
-    void testTimeOutsideAvailability_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeekAndActiveTrue(10L, 1))
-                .thenReturn(List.of(mondayMorning()));
-
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, nextMonday(), LocalTime.of(15, 0), LocalTime.of(15, 30)));
-
-        assertEquals(
-                "El horario seleccionado no corresponde a una franja disponible del profesional.",
-                ex.getMessage());
+    void pastDate_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> validate(TODAY.minusWeeks(1), 9, 0, 9, 30));
     }
 
     @Test
-    void testTimeNotAlignedWithInterval_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeekAndActiveTrue(10L, 1))
-                .thenReturn(List.of(mondayMorning()));
-
-        assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, nextMonday(), LocalTime.of(9, 10), LocalTime.of(9, 40)));
-    }
-
-    @Test
-    void testWrongDuration_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeekAndActiveTrue(10L, 1))
-                .thenReturn(List.of(mondayMorning()));
-
-        // Inicio valido pero dura 60 min y el profesional atiende de 30 en 30
-        assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, nextMonday(), LocalTime.of(9, 0), LocalTime.of(10, 0)));
-    }
-
-    @Test
-    void testDayWithoutAvailability_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-        when(availabilityRepository.findByProfessionalIdAndDayOfWeekAndActiveTrue(10L, 2))
-                .thenReturn(List.of());
-
-        LocalDate tuesday = nextMonday().plusDays(1);
-
-        assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, tuesday, LocalTime.of(9, 0), LocalTime.of(9, 30)));
-    }
-
-    @Test
-    void testTodayWithHourAlreadyPassed_IsRejected() {
-        when(professionalRepository.findById(10L)).thenReturn(Optional.of(professional));
-        when(settingsService.getBookingWindowWeeks()).thenReturn(4);
-
-        // 00:00 ya paso en cualquier momento del dia (salvo exactamente medianoche)
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.validateBookable(10L, LocalDate.now(), LocalTime.of(0, 0), LocalTime.of(0, 30)));
-
+    void todayWithHourAlreadyPassed_IsRejected() {
+        BusinessRuleException ex = assertThrows(BusinessRuleException.class, () -> validate(TODAY, 9, 0, 9, 30));
         assertEquals("No se puede agendar una cita en una hora que ya paso.", ex.getMessage());
+    }
+
+    @Test
+    void todayLaterHour_IsAccepted() {
+        assertDoesNotThrow(() -> validate(TODAY, 11, 0, 11, 30));
+    }
+
+    @Test
+    void timeOutsideAvailability_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY, 13, 0, 13, 30));
+    }
+
+    @Test
+    void timeNotAlignedWithInterval_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY, 9, 15, 9, 45));
+    }
+
+    @Test
+    void wrongDuration_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY, 9, 0, 10, 0));
+    }
+
+    @Test
+    void dayWithoutAvailability_IsRejected() {
+        assertThrows(BusinessRuleException.class, () -> validate(NEXT_MONDAY.plusDays(1), 9, 0, 9, 30));
     }
 }

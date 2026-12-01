@@ -1,16 +1,14 @@
 package co.edu.unicauca.piedrazul.professionals.application;
 
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.SpecialtyEntity;
-import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.SpecialtyRepository;
-import co.edu.unicauca.piedrazul.professionals.presentation.dto.SpecialtyRequest;
-import co.edu.unicauca.piedrazul.professionals.presentation.dto.SpecialtyResponse;
+import co.edu.unicauca.piedrazul.common.domain.exception.BusinessRuleException;
+import co.edu.unicauca.piedrazul.professionals.application.port.out.SpecialtyRepositoryPort;
+import co.edu.unicauca.piedrazul.professionals.application.service.SpecialtyService;
+import co.edu.unicauca.piedrazul.professionals.domain.model.Specialty;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
-import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
-import org.springframework.test.util.ReflectionTestUtils;
 
 import java.util.List;
 
@@ -22,57 +20,37 @@ import static org.mockito.Mockito.*;
 class SpecialtyServiceTest {
 
     @Mock
-    private SpecialtyRepository repository;
+    private SpecialtyRepositoryPort repository;
 
-    @InjectMocks
     private SpecialtyService service;
-
-    private SpecialtyEntity sampleEntity;
 
     @BeforeEach
     void setUp() {
-        sampleEntity = new SpecialtyEntity();
-        ReflectionTestUtils.setField(sampleEntity, "id", 1L);
-        sampleEntity.setName("Cardiologia");
+        service = new SpecialtyService(repository);
     }
 
     @Test
-    void testCreate_Success() {
-        SpecialtyRequest request = new SpecialtyRequest("Cardiologia");
-        when(repository.existsByNameIgnoreCase("Cardiologia")).thenReturn(false);
-        when(repository.save(any(SpecialtyEntity.class))).thenAnswer(i -> {
-            SpecialtyEntity e = i.getArgument(0);
-            ReflectionTestUtils.setField(e, "id", 1L);
-            return e;
-        });
+    void create_Success() {
+        when(repository.existsByNameIgnoreCase("Pediatria")).thenReturn(false);
+        when(repository.save(any(Specialty.class))).thenReturn(new Specialty(1L, "Pediatria"));
 
-        SpecialtyResponse response = service.create(request);
+        Specialty created = service.create(" Pediatria ");
 
-        assertNotNull(response);
-        assertEquals(1L, response.id());
-        assertEquals("Cardiologia", response.name());
-        verify(repository).save(any(SpecialtyEntity.class));
+        assertEquals(1L, created.getId());
     }
 
     @Test
-    void testCreate_AlreadyExists_ThrowsException() {
-        SpecialtyRequest request = new SpecialtyRequest("Cardiologia");
-        when(repository.existsByNameIgnoreCase("Cardiologia")).thenReturn(true);
+    void create_AlreadyExists_IsRejected() {
+        when(repository.existsByNameIgnoreCase("Pediatria")).thenReturn(true);
 
-        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () ->
-                service.create(request));
-        assertEquals("La especialidad ya existe", ex.getMessage());
+        assertThrows(BusinessRuleException.class, () -> service.create("Pediatria"));
         verify(repository, never()).save(any());
     }
 
     @Test
-    void testFindAll() {
-        when(repository.findAll()).thenReturn(List.of(sampleEntity));
+    void findAll() {
+        when(repository.findAll()).thenReturn(List.of(new Specialty(1L, "Pediatria")));
 
-        List<SpecialtyResponse> result = service.findAll();
-
-        assertEquals(1, result.size());
-        assertEquals("Cardiologia", result.getFirst().name());
-        verify(repository).findAll();
+        assertEquals(1, service.findAll().size());
     }
 }
