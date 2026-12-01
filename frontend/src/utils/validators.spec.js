@@ -8,6 +8,7 @@ import {
   isPositiveInteger,
   isEmail,
   noSpaces,
+  onlyDigits,
   isTime,
   isDate,
   isFutureOrToday,
@@ -239,5 +240,29 @@ describe('Validador de Formularios: validateWeeklyAvailabilityForm (F2)', () => 
     const errors = validateWeeklyAvailabilityForm(form)
     expect(hasErrors(errors)).toBe(true)
     expect(errors.dayOfWeek).toBe('El dia de la semana no debe ser mayor a 7.')
+  })
+})
+
+describe('onlyDigits', () => {
+  it('acepta cedulas numericas y valores vacios (los cubre required)', () => {
+    expect(onlyDigits('1061700101', 'La cedula')).toBeNull()
+    expect(onlyDigits('', 'La cedula')).toBeNull()
+    expect(onlyDigits(null, 'La cedula')).toBeNull()
+  })
+
+  it('rechaza letras o simbolos', () => {
+    expect(onlyDigits('10A61', 'La cedula')).toBe('La cedula solo admite numeros.')
+    expect(onlyDigits('10.61', 'La cedula')).toBe('La cedula solo admite numeros.')
+  })
+
+  it('el registro de pacientes exige una cedula numerica', () => {
+    const errors = validateRegisterForm({
+      username: 'ana',
+      password: 'secreto1',
+      fullName: 'Ana Perez',
+      email: 'ana@mail.com',
+      documentNumber: 'ABC123',
+    })
+    expect(errors.documentNumber).toBe('El numero de documento solo admite numeros.')
   })
 })

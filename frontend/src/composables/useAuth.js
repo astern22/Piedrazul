@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue'
 import { authService } from '@/api'
-import keycloak, { isE2EMode, setMockAuthenticated } from '@/keycloak'
+import keycloak, { isE2EMode, setMockAuthenticated, getMockUser } from '@/keycloak'
 
 function resolveCurrentToken() {
   if (isE2EMode()) return 'mock-jwt-token-e2e'
@@ -9,12 +9,7 @@ function resolveCurrentToken() {
 
 function resolveCurrentUser() {
   if (isE2EMode()) {
-    return {
-      username: 'paciente1',
-      fullName: 'Juan Perez',
-      email: 'paciente1@piedrazul.com',
-      roles: ['PATIENT'],
-    }
+    return getMockUser()
   }
   return authService.getCurrentUser()
 }
@@ -25,7 +20,7 @@ const user = ref(resolveCurrentUser())
 /** Copia el estado de Keycloak (que no es reactivo) a las refs de Vue. */
 export function syncState() {
   if (isE2EMode()) {
-    setMockAuthenticated('PATIENT')
+    setMockAuthenticated()
   }
   token.value = resolveCurrentToken()
   user.value = resolveCurrentUser()
@@ -69,8 +64,9 @@ export function useAuth() {
   const isPatient = computed(() => roles.value.includes('PATIENT'))
   const isProfessional = computed(() => roles.value.includes('PROFESSIONAL'))
   const isScheduler = computed(() => roles.value.includes('SCHEDULER'))
-  const isDoctor = computed(() => roles.value.includes('PROFESSIONAL') || roles.value.includes('MEDICO'))
-  const canManagePatients = computed(() => isDoctor.value || isAdmin.value)
+  const isDoctor = computed(() => roles.value.includes('PROFESSIONAL'))
+  // El agendador tambien registra pacientes (citas pedidas por telefono o en ventanilla)
+  const canManagePatients = computed(() => isDoctor.value || isAdmin.value || isScheduler.value)
 
   /**
    * Verifica si el usuario tiene un rol especifico.

@@ -94,4 +94,17 @@ describe('appointmentService (F1 y F3)', () => {
     })
     expect(result).toEqual(mockCancelled)
   })
+
+  it('cancelAsStaff: el personal cancela con PUT /api/appointments/:id/cancel (no borra la cita)', async () => {
+    const mockCancelled = { id: 10, status: 'CANCELLED', cancellationReason: 'El medico no puede atender' }
+    apiClient.put.mockResolvedValueOnce({ data: mockCancelled })
+
+    const result = await appointmentService.cancelAsStaff(10, 'El medico no puede atender')
+
+    expect(apiClient.put).toHaveBeenCalledWith('/api/appointments/10/cancel', {
+      reason: 'El medico no puede atender',
+    })
+    expect(apiClient.delete).not.toHaveBeenCalled()
+    expect(result).toEqual(mockCancelled)
+  })
 })

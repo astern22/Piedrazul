@@ -112,6 +112,18 @@ export const appointmentService = {
     return response.data
   },
 
+  /**
+   * El agendador o el administrador cancela una cita con justificacion.
+   * La cita queda CANCELLED (no se borra) y la franja se libera.
+   * @param {number|string} id
+   * @param {string} reason
+   * @returns {Promise<Object>}
+   */
+  async cancelAsStaff(id, reason) {
+    const response = await apiClient.put(`/api/appointments/${id}/cancel`, { reason })
+    return response.data
+  },
+
   async cancel(id, reason) {
     const response = await apiClient.delete(`/api/appointments/me/cancel/${id}`, {
       data: { reason },
@@ -134,7 +146,7 @@ export const appointmentService = {
 
   async getByPatientId(patientId) {
     if (!patientId) {
-      return this.getMyAppointments()
+      return this.getMine()
     }
     const response = await apiClient.get(`/api/appointments/patient/${patientId}`)
     return response.data

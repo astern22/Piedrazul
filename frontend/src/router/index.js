@@ -27,7 +27,7 @@ const router = createRouter({
       component: PatientsView,
       meta: {
         requiresAuth: true,
-        roles: ['PROFESSIONAL', 'MEDICO', 'ADMIN'],
+        roles: ['ADMIN', 'SCHEDULER', 'PROFESSIONAL'],
         title: 'Gestion de Pacientes - Piedrazul',
       },
     },

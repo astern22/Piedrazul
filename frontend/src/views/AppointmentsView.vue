@@ -560,23 +560,7 @@ async function handleCreate() {
   }
 }
 
-async function handleDelete(id) {
-  if (!confirm(`¿Estas seguro de que deseas cancelar la cita #${id}?`)) {
-    return;
-  }
-
-  errorMessage.value = "";
-  successMessage.value = "";
-  try {
-    await appointmentService.delete(id);
-    successMessage.value = `Cita #${id} cancelada exitosamente.`;
-    await fetchAppointments();
-  } catch (error) {
-    errorMessage.value = error.message || `No se pudo cancelar la cita #${id}.`;
-  }
-}
-
-// Estado modal de cancelacion (paciente)
+// Estado modal de cancelacion (paciente y personal)
 const showCancelModal = ref(false);
 const cancellingAppointment = ref(null);
 const cancellationReason = ref("");
@@ -613,7 +597,13 @@ async function confirmCancelAppointment() {
   try {
     const apt = cancellingAppointment.value;
     const id = apt.id;
-    await appointmentService.cancel(id, reason);
+    // El paciente cancela sus citas (minimo 2 dias antes); el personal cancela cualquiera.
+    // En ambos casos la cita queda CANCELADA con su motivo: no se borra del historial.
+    if (isPatient.value) {
+      await appointmentService.cancel(id, reason);
+    } else {
+      await appointmentService.cancelAsStaff(id, reason);
+    }
     const dateFormatted = apt.appointmentDate || "";
     const slotInfo = apt.startTime && apt.endTime
       ? ` (${dateFormatted} ${apt.startTime.substring(0, 5)} - ${apt.endTime.substring(0, 5)})`
@@ -1180,7 +1170,7 @@ onMounted(async () => {
               <td style="text-align: right">
                 <button
                   v-if="canManage && !isAppointmentCancelled(item.status)"
-                  @click="handleDelete(item.id)"
+                  @click="openCancelModal(item)"
                   class="btn-danger-sm"
                   title="Cancelar Cita"
                 >

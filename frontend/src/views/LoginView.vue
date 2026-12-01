@@ -26,7 +26,7 @@ async function handleLogin() {
 
   // Si ya estamos marcados en modo E2E
   if (isE2EMode()) {
-    setMockAuthenticated('PATIENT')
+    setMockAuthenticated()
     if (typeof syncState === 'function') syncState()
     await router.push(redirectPath)
     isLoading.value = false

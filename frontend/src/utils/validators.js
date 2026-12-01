@@ -51,6 +51,14 @@ export function isPositiveInteger(value, fieldName = 'Este campo') {
   return null
 }
 
+/**
+ * Solo digitos (cedula). El historial de citas por cedula exige un valor numerico.
+ */
+export function onlyDigits(value, fieldName = 'Este campo') {
+  if (value === null || value === undefined || String(value).trim() === '') return null
+  return /^\d+$/.test(String(value).trim()) ? null : `${fieldName} solo admite numeros.`
+}
+
 export function isEmail(value) {
   if (!value || String(value).trim() === '') return null
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
@@ -189,6 +197,7 @@ export function validateRegisterForm({ username, password, fullName, email, docu
     documentNumber: firstError(
       required(documentNumber, 'El numero de documento'),
       noSpaces(documentNumber, 'El numero de documento'),
+      onlyDigits(documentNumber, 'El numero de documento'),
       maxLength(documentNumber, 20, 'El numero de documento')
     ),
   })
@@ -426,6 +435,7 @@ export function validatePatientForm({
     documentNumber: firstError(
       required(documentNumber, 'El numero de documento'),
       noSpaces(documentNumber, 'El numero de documento'),
+      onlyDigits(documentNumber, 'El numero de documento'),
       maxLength(documentNumber, 20, 'El numero de documento')
     ),
     phone: firstError(
