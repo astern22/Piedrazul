@@ -17,11 +17,7 @@ import {
 import { useAuth } from "@/composables/useAuth";
 import { validateAppointmentForm, hasErrors } from "@/utils/validators";
 import { professionalLabel, professionalNameById } from "@/utils/professionals";
-import {
-  buildAppointmentsCsv,
-  buildCsvFileName,
-  downloadCsv,
-} from "@/utils/csv";
+import { exporterFactory, downloadBlob } from "@/utils/export";
 
 const router = useRouter();
 const { canManage, isPatient, isDoctor, isProfessional, isScheduler, isAdmin } = useAuth();
@@ -468,7 +464,11 @@ function onIncludeCancelledChange() {
 }
 
 // E4-HU02: exportar a CSV las citas de un medico/terapista en una fecha
-async function exportToCSV() {
+// CR-02: el formato (CSV, Excel o PDF) es una estrategia que entrega la fabrica
+const exportFormats = exporterFactory.availableFormats();
+const exportFormat = ref("csv");
+
+async function exportAppointments() {
   errorMessage.value = "";
   successMessage.value = "";
   exportWarning.value = "";
@@ -500,9 +500,14 @@ async function exportToCSV() {
     const professionalName =
       items[0].professionalName ||
       professionalNameById(allProfessionals.value, filter.value.professionalId);
-    const fileName = buildCsvFileName(professionalName, filter.value.date);
+    const exporter = exporterFactory.create(exportFormat.value);
+    const fileName = exporter.fileName(professionalName, filter.value.date);
+    const blob = await exporter.createBlob(items, {
+      professionalName,
+      date: filter.value.date,
+    });
 
-    downloadCsv(fileName, buildAppointmentsCsv(items));
+    downloadBlob(fileName, blob);
     successMessage.value = `Se exportaron ${items.length} cita(s) en el archivo ${fileName}.`;
   } catch (error) {
     errorMessage.value = error.message || "No se pudo exportar las citas.";
@@ -1220,15 +1225,23 @@ onMounted(async () => {
           >
             Limpiar
           </button>
-          <button
-            type="button"
-            @click="exportToCSV"
-            class="btn btn-outline"
-            :disabled="isLoading || isExporting"
-          >
-            <span v-if="isExporting" class="spinner-sm"></span>
-            <span v-else>Exportar a CSV</span>
-          </button>
+          <div class="export-group">
+            <label for="exportFormat" class="visually-hidden">Formato de exportación</label>
+            <select id="exportFormat" v-model="exportFormat" :disabled="isLoading || isExporting">
+              <option v-for="option in exportFormats" :key="option.format" :value="option.format">
+                {{ option.label }}
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="exportAppointments"
+              class="btn btn-outline"
+              :disabled="isLoading || isExporting"
+            >
+              <span v-if="isExporting" class="spinner-sm"></span>
+              <span v-else>Exportar</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>
@@ -1486,6 +1499,27 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.export-group {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.export-group select {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .btn-reschedule {
   margin-right: 0.35rem;
   padding: 0.35rem 0.75rem !important;

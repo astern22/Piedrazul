@@ -25,9 +25,10 @@ const CANCELLATION_REASONS = [
 
 /**
  * @param {import('@playwright/test').Page} page
- * @param {{ cancellationNoticeHours?: number }} [options] plazo de cancelacion vigente (CR-01)
+ * @param {{ cancellationNoticeHours?: number, role?: 'PATIENT' | 'ADMIN' | 'SCHEDULER' | 'PROFESSIONAL' }} [options]
+ *   plazo de cancelacion vigente (CR-01) y rol de la sesion simulada
  */
-export async function setupE2EEnvironment(page, { cancellationNoticeHours = 48 } = {}) {
+export async function setupE2EEnvironment(page, { cancellationNoticeHours = 48, role = 'PATIENT' } = {}) {
   if (process.env.E2E_USE_REAL_BACKEND === 'true') {
     return
   }
@@ -48,23 +49,31 @@ export async function setupE2EEnvironment(page, { cancellationNoticeHours = 48 }
   } catch (e) {}
 
   // 2. Inyectar banderas en el contexto antes de que cualquier script arranque
-  await page.context().addInitScript(() => {
+  await page.context().addInitScript(e2eRole => {
     window.__E2E_AUTH__ = true
+    window.__E2E_ROLE__ = e2eRole
+    try {
+      window.localStorage.setItem('piedrazul_e2e_role', e2eRole)
+    } catch (e) {}
     try {
       window.localStorage.setItem('piedrazul_e2e_auth', 'true')
       window.sessionStorage.setItem('piedrazul_e2e_auth', 'true')
       document.cookie = 'piedrazul_e2e_auth=true; path=/'
     } catch (e) {}
-  })
+  }, role)
 
-  await page.addInitScript(() => {
+  await page.addInitScript(e2eRole => {
     window.__E2E_AUTH__ = true
+    window.__E2E_ROLE__ = e2eRole
+    try {
+      window.localStorage.setItem('piedrazul_e2e_role', e2eRole)
+    } catch (e) {}
     try {
       window.localStorage.setItem('piedrazul_e2e_auth', 'true')
       window.sessionStorage.setItem('piedrazul_e2e_auth', 'true')
       document.cookie = 'piedrazul_e2e_auth=true; path=/'
     } catch (e) {}
-  })
+  }, role)
 
   // Estado en memoria para la sesión de prueba
   const appointments = [
@@ -163,6 +172,30 @@ export async function setupE2EEnvironment(page, { cancellationNoticeHours = 48 }
       contentType: 'application/json',
       body: JSON.stringify({ minNoticeHours: cancellationNoticeHours, reasons: CANCELLATION_REASONS }),
     })
+  })
+
+  // Listado del personal con datos del paciente (tabla de citas y exportacion RF4 / CR-02)
+  await page.route(/\/api\/appointments\/list(\?.*)?$/, async route => {
+    const url = new URL(route.request().url())
+    const professionalId = url.searchParams.get('professionalId')
+    const date = url.searchParams.get('date')
+    const includeCancelled = url.searchParams.get('includeCancelled') === 'true'
+    const rows = appointments
+      .filter(a => !professionalId || String(a.professionalId) === professionalId)
+      .filter(a => !date || a.appointmentDate === date)
+      .filter(a => includeCancelled || a.status !== 'CANCELLED')
+      .map(a => {
+        const professional = professionals.find(p => p.id === a.professionalId)
+        return {
+          ...a,
+          patientName: patientMe.fullName,
+          documentNumber: patientMe.documentNumber,
+          patientPhone: patientMe.phone,
+          professionalName: professional ? professional.fullName : `Profesional #${a.professionalId}`,
+          specialtyName: professional ? professional.specialtyName : null,
+        }
+      })
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) })
   })
 
   // Interceptar lista de profesionales
