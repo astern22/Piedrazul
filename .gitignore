@@ -39,11 +39,3 @@ build/
 
 ### VS Code ###
 .vscode/
-
-infra/
-
-# Test outputs
-node_modules/
-test-results/
-playwright-report/
-blob-report/
