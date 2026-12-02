@@ -3,6 +3,8 @@ package co.edu.unicauca.piedrazul.scheduling.presentation;
 import co.edu.unicauca.piedrazul.scheduling.application.SystemSettingsService;
 import co.edu.unicauca.piedrazul.scheduling.presentation.dto.BookingWindowRequest;
 import co.edu.unicauca.piedrazul.scheduling.presentation.dto.BookingWindowResponse;
+import co.edu.unicauca.piedrazul.scheduling.presentation.dto.CancellationPolicyRequest;
+import co.edu.unicauca.piedrazul.scheduling.presentation.dto.CancellationPolicyResponse;
 import jakarta.validation.Valid;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -40,6 +42,20 @@ public class SystemSettingsController {
         int weeks = service.updateBookingWindowWeeks(request.bookingWindowWeeks());
 
         return ResponseEntity.ok(toResponse(weeks));
+    }
+
+    /** CR-01: plazo de cancelacion vigente y motivos de la lista (cualquier usuario autenticado). */
+    @GetMapping("/cancellation-policy")
+    public ResponseEntity<CancellationPolicyResponse> getCancellationPolicy() {
+        return ResponseEntity.ok(CancellationPolicyResponse.from(service.getCancellationPolicy()));
+    }
+
+    /** CR-01: solo el ADMIN cambia el plazo (PUT /api/settings/** exige ADMIN en SecurityConfig). */
+    @PutMapping("/cancellation-policy")
+    public ResponseEntity<CancellationPolicyResponse> updateCancellationPolicy(
+            @Valid @RequestBody CancellationPolicyRequest request) {
+        return ResponseEntity.ok(CancellationPolicyResponse.from(
+                service.updateCancellationNoticeHours(request.minNoticeHours())));
     }
 
     private BookingWindowResponse toResponse(int weeks) {

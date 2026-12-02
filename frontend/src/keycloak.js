@@ -37,7 +37,22 @@ export function isE2EMode() {
 /**
  * Configura la instancia de Keycloak con una sesion simulada para pruebas.
  */
-export function setMockAuthenticated(role = 'PATIENT') {
+const MOCK_ROLES = ['PATIENT', 'ADMIN', 'SCHEDULER', 'PROFESSIONAL']
+
+/**
+ * Rol de la sesion simulada (solo pruebas E2E). Playwright lo elige con window.__E2E_ROLE__
+ * o con la clave "piedrazul_e2e_role" de localStorage; por defecto, PATIENT.
+ */
+export function getMockRole() {
+  if (typeof window === 'undefined') return 'PATIENT'
+  let role = window.__E2E_ROLE__
+  try {
+    role = role || window.localStorage.getItem('piedrazul_e2e_role')
+  } catch (e) {}
+  return MOCK_ROLES.includes(role) ? role : 'PATIENT'
+}
+
+export function setMockAuthenticated(role = getMockRole()) {
   if (!E2E_AUTH_ENABLED) return
   keycloak.authenticated = true
   keycloak.token = 'mock-jwt-token-e2e'
@@ -63,7 +78,7 @@ export function setMockAuthenticated(role = 'PATIENT') {
 
 // Si estamos en entorno de pruebas, activar el mock inmediatamente
 if (isE2EMode()) {
-  setMockAuthenticated('PATIENT')
+  setMockAuthenticated()
 }
 
 /**
@@ -74,7 +89,7 @@ if (isE2EMode()) {
  */
 export function initKeycloak() {
   if (isE2EMode()) {
-    setMockAuthenticated('PATIENT')
+    setMockAuthenticated()
     if (typeof keycloak.onReady === 'function') {
       keycloak.onReady(true)
     }
@@ -95,7 +110,7 @@ export function initKeycloak() {
       .catch(error => {
         console.warn('No se pudo inicializar Keycloak (modo offline):', error)
         if (isE2EMode()) {
-          setMockAuthenticated('PATIENT')
+          setMockAuthenticated()
           return true
         }
         return false

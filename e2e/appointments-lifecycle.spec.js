@@ -3,9 +3,12 @@ import { test, expect } from '@playwright/test'
 import { setupE2EEnvironment, loginAsPatient, E2E_DATE } from './helpers/mock-api.js'
 
 test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas', () => {
-  test.beforeEach(async ({ page }) => {
-    // 1. Configurar entorno de simulación de red y autenticación
-    await setupE2EEnvironment(page)
+  test.beforeEach(async ({ page }, testInfo) => {
+    // 1. Configurar entorno de simulación de red y autenticación.
+    // E2E-03 cancela una cita de mañana: usa un plazo de cancelación de 1 hora (CR-01).
+    await setupE2EEnvironment(page, {
+      cancellationNoticeHours: testInfo.title.startsWith('E2E-03') ? 1 : 48,
+    })
   })
 
   test('E2E-01: Ciclo completo de agendamiento de cita médica', async ({ page }) => {
@@ -97,7 +100,7 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     await expect(page.locator('.slot-chip', { hasText: '10:00' })).toHaveCount(0)
   })
 
-  test('E2E-03: Cancelación con justificación obligatoria y liberación de horario', async ({ page }) => {
+  test('E2E-03: Cancelación con motivo de la lista y liberación de horario (CR-01)', async ({ page }) => {
     // 1. Iniciar sesión y abrir vista de citas médicas
     await loginAsPatient(page)
 
@@ -113,16 +116,19 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     const modal = page.locator('.modal-card')
     await expect(modal).toBeVisible({ timeout: 5000 })
     await expect(modal).toContainText(/Cancelar Cita Médica/i)
+    // CA2: el paciente ve el plazo vigente
+    await expect(modal).toContainText('hasta 1 hora antes')
 
     // 4. Intentar confirmar sin motivo: debe impedirlo mostrando error de validación
     const confirmButton = modal.getByRole('button', { name: /Confirmar Cancelación/i })
     await confirmButton.click()
-    await expect(modal.locator('.field-error')).toBeVisible()
-    await expect(modal.locator('.field-error')).toContainText(/obligatorio/i)
+    await expect(modal.getByRole('alert')).toContainText('Selecciona el motivo de la cancelación.')
 
-    // 5. Diligenciar motivo de cancelación justificado
-    const reasonInput = modal.locator('#cancellationReasonInput')
-    await reasonInput.fill('Imprevisto laboral de fuerza mayor')
+    // 5. CA3: el motivo se elige de la lista; «Otro» exige escribirlo
+    await modal.locator('#cancellationReasonSelect').selectOption('OTRO')
+    await confirmButton.click()
+    await expect(modal.getByRole('alert')).toContainText(/debes escribir el motivo/)
+    await modal.locator('#cancellationReasonInput').fill('Imprevisto laboral de fuerza mayor')
 
     // 6. Confirmar la cancelación
     await confirmButton.click()
@@ -140,4 +146,19 @@ test.describe('Pruebas de Punta a Punta (E2E) - Ciclo de Vida de Citas Médicas'
     // La franja liberada (08:00) vuelve a ser visible en las disponibles
     await expect(page.locator('.slot-chip', { hasText: '08:00' })).toBeVisible({ timeout: 10000 })
   })
+
+  test('E2E-04: Fuera del plazo de 48 horas el paciente ve el mensaje y la cita sigue activa (CR-01)', async ({ page }) => {
+    await loginAsPatient(page)
+
+    await page.getByRole('button', { name: /Cancelar mi cita/i }).first().click()
+    const modal = page.locator('.modal-card')
+    await expect(modal).toContainText('hasta 48 horas antes')
+    await modal.locator('#cancellationReasonSelect').selectOption('SALUD')
+    await modal.getByRole('button', { name: /Confirmar Cancelación/i }).click()
+
+    await expect(modal.getByRole('alert')).toContainText('al menos 48 horas de anticipación')
+    await modal.getByRole('button', { name: 'Volver' }).click()
+    await expect(page.locator('.data-table')).toContainText(/PROGRAMADA|SCHEDULED/i)
+  })
 })
+

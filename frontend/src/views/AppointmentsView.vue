@@ -2,6 +2,12 @@
 import { ref, computed, nextTick, onMounted, watch } from "vue";
 import { useRouter } from "vue-router";
 import {
+  DEFAULT_CANCELLATION_REASONS,
+  DEFAULT_NOTICE_HOURS,
+  noticeText,
+  validateCancellation,
+} from "@/utils/cancellation";
+import {
   appointmentService,
   schedulingService,
   professionalService,
@@ -11,11 +17,7 @@ import {
 import { useAuth } from "@/composables/useAuth";
 import { validateAppointmentForm, hasErrors } from "@/utils/validators";
 import { professionalLabel, professionalNameById } from "@/utils/professionals";
-import {
-  buildAppointmentsCsv,
-  buildCsvFileName,
-  downloadCsv,
-} from "@/utils/csv";
+import { exporterFactory, downloadBlob } from "@/utils/export";
 
 const router = useRouter();
 const { canManage, isPatient, isDoctor, isProfessional, isScheduler, isAdmin } = useAuth();
@@ -462,7 +464,11 @@ function onIncludeCancelledChange() {
 }
 
 // E4-HU02: exportar a CSV las citas de un medico/terapista en una fecha
-async function exportToCSV() {
+// CR-02: el formato (CSV, Excel o PDF) es una estrategia que entrega la fabrica
+const exportFormats = exporterFactory.availableFormats();
+const exportFormat = ref("csv");
+
+async function exportAppointments() {
   errorMessage.value = "";
   successMessage.value = "";
   exportWarning.value = "";
@@ -494,9 +500,14 @@ async function exportToCSV() {
     const professionalName =
       items[0].professionalName ||
       professionalNameById(allProfessionals.value, filter.value.professionalId);
-    const fileName = buildCsvFileName(professionalName, filter.value.date);
+    const exporter = exporterFactory.create(exportFormat.value);
+    const fileName = exporter.fileName(professionalName, filter.value.date);
+    const blob = await exporter.createBlob(items, {
+      professionalName,
+      date: filter.value.date,
+    });
 
-    downloadCsv(fileName, buildAppointmentsCsv(items));
+    downloadBlob(fileName, blob);
     successMessage.value = `Se exportaron ${items.length} cita(s) en el archivo ${fileName}.`;
   } catch (error) {
     errorMessage.value = error.message || "No se pudo exportar las citas.";
@@ -558,22 +569,6 @@ async function handleCreate() {
     errorMessage.value = error.message || "No se pudo crear la cita medica.";
   } finally {
     isSubmitting.value = false;
-  }
-}
-
-async function handleDelete(id) {
-  if (!confirm(`¿Estas seguro de que deseas cancelar la cita #${id}?`)) {
-    return;
-  }
-
-  errorMessage.value = "";
-  successMessage.value = "";
-  try {
-    await appointmentService.delete(id);
-    successMessage.value = `Cita #${id} cancelada exitosamente.`;
-    await fetchAppointments();
-  } catch (error) {
-    errorMessage.value = error.message || `No se pudo cancelar la cita #${id}.`;
   }
 }
 
@@ -661,11 +656,22 @@ async function submitReschedule() {
   }
 }
 
-// Estado modal de cancelacion (paciente)
+// Estado modal de cancelacion (paciente y personal)
 const showCancelModal = ref(false);
 const cancellingAppointment = ref(null);
 const cancellationReason = ref("");
+const cancellationDetail = ref("");
 const cancelError = ref("");
+// CR-01: plazo vigente y motivos de la lista (los configura el administrador)
+const cancellationPolicy = ref({
+  minNoticeHours: DEFAULT_NOTICE_HOURS,
+  reasons: DEFAULT_CANCELLATION_REASONS,
+});
+const selectedReasonRequiresDetail = computed(
+  () =>
+    cancellationPolicy.value.reasons.find((r) => r.code === cancellationReason.value)
+      ?.requiresDetail === true,
+);
 const isCancelling = ref(false);
 const cancellationReasonInput = ref(null);
 let cancellationTrigger;
@@ -674,8 +680,10 @@ async function openCancelModal(item) {
   cancellationTrigger = document.activeElement;
   cancellingAppointment.value = item;
   cancellationReason.value = "";
+  cancellationDetail.value = "";
   cancelError.value = "";
   showCancelModal.value = true;
+  loadCancellationPolicy();
   await nextTick();
   cancellationReasonInput.value?.focus();
 }
@@ -685,6 +693,7 @@ function closeCancelModal(force = false) {
   showCancelModal.value = false;
   cancellingAppointment.value = null;
   cancellationReason.value = "";
+  cancellationDetail.value = "";
   cancelError.value = "";
   const trigger = cancellationTrigger;
   cancellationTrigger = null;
@@ -692,9 +701,15 @@ function closeCancelModal(force = false) {
 }
 
 async function confirmCancelAppointment() {
-  const reason = cancellationReason.value.trim();
-  if (!reason) {
-    cancelError.value = "El motivo de la cancelación es obligatorio.";
+  const reason = cancellationReason.value;
+  const detail = selectedReasonRequiresDetail.value ? cancellationDetail.value.trim() : "";
+  const validationError = validateCancellation({
+    reason,
+    detail,
+    reasons: cancellationPolicy.value.reasons,
+  });
+  if (validationError) {
+    cancelError.value = validationError;
     return;
   }
 
@@ -706,7 +721,13 @@ async function confirmCancelAppointment() {
   try {
     const apt = cancellingAppointment.value;
     const id = apt.id;
-    await appointmentService.cancel(id, reason);
+    // El paciente cancela dentro del plazo vigente (CR-01); el personal cancela cualquier cita.
+    // En ambos casos la cita queda CANCELADA con su motivo: no se borra del historial.
+    if (isPatient.value) {
+      await appointmentService.cancel(id, reason, detail || undefined);
+    } else {
+      await appointmentService.delete(id, reason, detail || undefined);
+    }
     const dateFormatted = apt.appointmentDate || "";
     const slotInfo = apt.startTime && apt.endTime
       ? ` (${dateFormatted} ${apt.startTime.substring(0, 5)} - ${apt.endTime.substring(0, 5)})`
@@ -738,6 +759,21 @@ function handleCancel(appointmentOrId) {
     } else {
       openCancelModal({ id: appointmentOrId });
     }
+  }
+}
+
+async function loadCancellationPolicy() {
+  try {
+    const data = await settingsService.getCancellationPolicy();
+    if (data?.minNoticeHours) {
+      cancellationPolicy.value = {
+        minNoticeHours: data.minNoticeHours,
+        reasons: data.reasons?.length ? data.reasons : DEFAULT_CANCELLATION_REASONS,
+      };
+    }
+  } catch (error) {
+    // Se usa la lista por defecto: el backend valida el plazo igualmente
+    console.warn("No se pudo cargar la politica de cancelacion:", error);
   }
 }
 
@@ -1189,15 +1225,23 @@ onMounted(async () => {
           >
             Limpiar
           </button>
-          <button
-            type="button"
-            @click="exportToCSV"
-            class="btn btn-outline"
-            :disabled="isLoading || isExporting"
-          >
-            <span v-if="isExporting" class="spinner-sm"></span>
-            <span v-else>Exportar a CSV</span>
-          </button>
+          <div class="export-group">
+            <label for="exportFormat" class="visually-hidden">Formato de exportación</label>
+            <select id="exportFormat" v-model="exportFormat" :disabled="isLoading || isExporting">
+              <option v-for="option in exportFormats" :key="option.format" :value="option.format">
+                {{ option.label }}
+              </option>
+            </select>
+            <button
+              type="button"
+              @click="exportAppointments"
+              class="btn btn-outline"
+              :disabled="isLoading || isExporting"
+            >
+              <span v-if="isExporting" class="spinner-sm"></span>
+              <span v-else>Exportar</span>
+            </button>
+          </div>
         </div>
       </form>
     </div>
@@ -1281,7 +1325,7 @@ onMounted(async () => {
                 </button>
                 <button
                   v-if="canManage && !isAppointmentCancelled(item.status)"
-                  @click="handleDelete(item.id)"
+                  @click="openCancelModal(item)"
                   class="btn-danger-sm"
                   title="Cancelar Cita"
                 >
@@ -1350,7 +1394,7 @@ onMounted(async () => {
       </form>
     </div>
 
-    <!-- Modal para Cancelar Cita (Paciente) -->
+    <!-- Modal para Cancelar Cita (paciente y personal, CR-01) -->
     <div
       v-if="showCancelModal"
       class="modal-overlay"
@@ -1386,26 +1430,49 @@ onMounted(async () => {
           </div>
 
           <p id="cancelInstructions" class="modal-instructions">
-            La cita debe cancelarse con al menos dos días de anticipación. Indica el motivo de la cancelación.
+            <template v-if="isPatient">{{ noticeText(cancellationPolicy.minNoticeHours) }} </template>
+            Elige el motivo de la cancelación.
           </p>
 
           <div class="form-group">
-            <label for="cancellationReasonInput">Motivo de la cancelación *</label>
-            <textarea
-              id="cancellationReasonInput"
+            <label for="cancellationReasonSelect">Motivo de la cancelación *</label>
+            <select
+              id="cancellationReasonSelect"
               ref="cancellationReasonInput"
               v-model="cancellationReason"
-              class="modal-textarea"
-              rows="3"
-              placeholder="Indica la razón por la cual no podrás asistir..."
               :disabled="isCancelling"
               aria-required="true"
               :aria-invalid="Boolean(cancelError)"
               :aria-describedby="cancelError ? 'cancelInstructions cancelReasonError' : 'cancelInstructions'"
+              @change="cancelError = ''"
+            >
+              <option value="">Selecciona un motivo</option>
+              <option
+                v-for="option in cancellationPolicy.reasons"
+                :key="option.code"
+                :value="option.code"
+              >
+                {{ option.label }}
+              </option>
+            </select>
+          </div>
+
+          <div v-if="selectedReasonRequiresDetail" class="form-group">
+            <label for="cancellationReasonInput">Escribe el motivo *</label>
+            <textarea
+              id="cancellationReasonInput"
+              v-model="cancellationDetail"
+              class="modal-textarea"
+              rows="3"
+              maxlength="200"
+              placeholder="Indica la razón por la cual no podrás asistir..."
+              :disabled="isCancelling"
+              aria-required="true"
               @input="cancelError = ''"
             ></textarea>
-            <span v-if="cancelError" id="cancelReasonError" class="field-error" role="alert">{{ cancelError }}</span>
           </div>
+
+          <span v-if="cancelError" id="cancelReasonError" class="field-error" role="alert">{{ cancelError }}</span>
         </div>
 
         <div class="modal-footer">
@@ -1432,6 +1499,27 @@ onMounted(async () => {
 </template>
 
 <style scoped>
+.export-group {
+  display: inline-flex;
+  gap: 0.4rem;
+  align-items: center;
+}
+
+.export-group select {
+  padding: 0.45rem 0.6rem;
+  border: 1px solid #cbd5e1;
+  border-radius: 6px;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  white-space: nowrap;
+}
+
 .btn-reschedule {
   margin-right: 0.35rem;
   padding: 0.35rem 0.75rem !important;

@@ -277,12 +277,16 @@ class AppointmentControllerTest {
                 existing.setId(1L);
 
                 when(appointmentService.getAppointmentById(1L)).thenReturn(existing);
-                when(appointmentService.cancelAppointment(existing)).thenReturn(existing);
+                when(appointmentService.cancelAppointmentAsStaff(existing, "OTRO", "El medico no puede atender"))
+                                .thenReturn(existing);
 
-                mockMvc.perform(delete("/api/appointments/1"))
-                                .andExpect(status().isNoContent());
+                // CR-01: el personal tambien elige el motivo de la lista
+                mockMvc.perform(delete("/api/appointments/1")
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"reason\": \"OTRO\", \"detail\": \"El medico no puede atender\"}"))
+                                .andExpect(status().isOk());
 
-                verify(appointmentService).cancelAppointment(existing);
+                verify(appointmentService).cancelAppointmentAsStaff(existing, "OTRO", "El medico no puede atender");
                 verify(appointmentService, never()).deleteAppointment(anyLong());
         }
 
@@ -293,7 +297,7 @@ class AppointmentControllerTest {
                 mockMvc.perform(delete("/api/appointments/99"))
                                 .andExpect(status().isNotFound());
 
-                verify(appointmentService, never()).cancelAppointment(any());
+                verify(appointmentService, never()).cancelAppointmentAsStaff(any(), any(), any());
                 verify(appointmentService, never()).deleteAppointment(99L);
         }
 
@@ -459,17 +463,17 @@ class AppointmentControllerTest {
                 cancelled.setId(5L);
                 cancelled.setPatientId(10L);
                 cancelled.setStatus("CANCELLED");
-                cancelled.setCancellationReason("Motivo de salud");
+                cancelled.setCancellationReason("Salud");
 
                 when(appointmentService.getAppointmentById(5L)).thenReturn(entity);
                 when(appointmentService.getPatientIdByUsername("ana")).thenReturn(10L);
-                when(appointmentService.cancelAppointment(entity, "Motivo de salud")).thenReturn(cancelled);
+                when(appointmentService.cancelAppointment(entity, "SALUD", null)).thenReturn(cancelled);
 
                 var auth = new UsernamePasswordAuthenticationToken("ana", null,
                                 List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
 
                 String json = """
-                                {"reason": "Motivo de salud"}
+                                {"reason": "SALUD"}
                                 """;
 
                 mockMvc.perform(delete("/api/appointments/me/cancel/5")
@@ -479,7 +483,7 @@ class AppointmentControllerTest {
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.id").value(5L))
                                 .andExpect(jsonPath("$.status").value("CANCELLED"))
-                                .andExpect(jsonPath("$.cancellationReason").value("Motivo de salud"));
+                                .andExpect(jsonPath("$.cancellationReason").value("Salud"));
         }
 
         @Test
@@ -493,21 +497,22 @@ class AppointmentControllerTest {
                 cancelled.setId(5L);
                 cancelled.setPatientId(10L);
                 cancelled.setStatus("CANCELLED");
-                cancelled.setCancellationReason("Viaje imprevisto");
+                cancelled.setCancellationReason("Otro: Viaje imprevisto");
 
                 when(appointmentService.getAppointmentById(5L)).thenReturn(entity);
                 when(appointmentService.getPatientIdByUsername("ana")).thenReturn(10L);
-                when(appointmentService.cancelAppointment(entity, "Viaje imprevisto")).thenReturn(cancelled);
+                when(appointmentService.cancelAppointment(entity, "OTRO", "Viaje imprevisto")).thenReturn(cancelled);
 
                 var auth = new UsernamePasswordAuthenticationToken("ana", null,
                                 List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
 
                 mockMvc.perform(delete("/api/appointments/me/cancel/5")
                                 .principal(auth)
-                                .param("reason", "Viaje imprevisto"))
+                                .param("reason", "OTRO")
+                                .param("detail", "Viaje imprevisto"))
                                 .andExpect(status().isOk())
                                 .andExpect(jsonPath("$.status").value("CANCELLED"))
-                                .andExpect(jsonPath("$.cancellationReason").value("Viaje imprevisto"));
+                                .andExpect(jsonPath("$.cancellationReason").value("Otro: Viaje imprevisto"));
         }
 
         @Test
@@ -518,9 +523,9 @@ class AppointmentControllerTest {
                 mockMvc.perform(delete("/api/appointments/me/cancel/5")
                                 .principal(auth))
                                 .andExpect(status().isBadRequest())
-                                .andExpect(jsonPath("$.message").value("El motivo de la cancelación es obligatorio."));
+                                .andExpect(jsonPath("$.message").value("Selecciona el motivo de la cancelación."));
 
-                verify(appointmentService, never()).cancelAppointment(any(), any());
+                verify(appointmentService, never()).cancelAppointment(any(), any(), any());
         }
 
         @Test
@@ -536,7 +541,7 @@ class AppointmentControllerTest {
                                 List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
 
                 String json = """
-                                {"reason": "Motivo cualquiera"}
+                                {"reason": "VIAJE"}
                                 """;
 
                 mockMvc.perform(delete("/api/appointments/me/cancel/5")
@@ -546,7 +551,7 @@ class AppointmentControllerTest {
                                 .andExpect(status().isForbidden())
                                 .andExpect(jsonPath("$.message").value("No tienes permiso para cancelar esta cita."));
 
-                verify(appointmentService, never()).cancelAppointment(any(), any());
+                verify(appointmentService, never()).cancelAppointment(any(), any(), any());
         }
 
         @Test
@@ -557,7 +562,7 @@ class AppointmentControllerTest {
                                 List.of(new SimpleGrantedAuthority("ROLE_PATIENT")));
 
                 String json = """
-                                {"reason": "Motivo cualquiera"}
+                                {"reason": "VIAJE"}
                                 """;
 
                 mockMvc.perform(delete("/api/appointments/me/cancel/999")

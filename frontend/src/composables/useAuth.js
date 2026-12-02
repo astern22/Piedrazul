@@ -1,6 +1,6 @@
 import { ref, computed } from 'vue'
 import { authService } from '@/api'
-import keycloak, { isE2EMode, setMockAuthenticated } from '@/keycloak'
+import keycloak, { isE2EMode, setMockAuthenticated, getMockRole } from '@/keycloak'
 
 function resolveCurrentToken() {
   if (isE2EMode()) return 'mock-jwt-token-e2e'
@@ -13,7 +13,7 @@ function resolveCurrentUser() {
       username: 'paciente1',
       fullName: 'Juan Perez',
       email: 'paciente1@piedrazul.com',
-      roles: ['PATIENT'],
+      roles: [getMockRole()],
     }
   }
   return authService.getCurrentUser()
@@ -25,7 +25,7 @@ const user = ref(resolveCurrentUser())
 /** Copia el estado de Keycloak (que no es reactivo) a las refs de Vue. */
 export function syncState() {
   if (isE2EMode()) {
-    setMockAuthenticated('PATIENT')
+    setMockAuthenticated()
   }
   token.value = resolveCurrentToken()
   user.value = resolveCurrentUser()

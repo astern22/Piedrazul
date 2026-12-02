@@ -1,5 +1,5 @@
 import apiClient from './client.js'
-import keycloak, { isE2EMode } from '../keycloak.js'
+import keycloak, { isE2EMode, getMockRole } from '../keycloak.js'
 
 /**
  * Servicio de autenticacion. El inicio y cierre de sesion los gestiona Keycloak
@@ -86,7 +86,7 @@ export const authService = {
         username: 'paciente1',
         fullName: 'Juan Perez',
         email: 'paciente1@piedrazul.com',
-        roles: ['PATIENT'],
+        roles: [getMockRole()],
         exp: Math.floor(Date.now() / 1000) + 7200,
         iat: Math.floor(Date.now() / 1000),
       }

@@ -90,4 +90,58 @@ class SystemSettingsServiceTest {
         assertEquals(1, service.updateBookingWindowWeeks(1));
         assertEquals(52, service.updateBookingWindowWeeks(52));
     }
+
+    // ---------------- CR-01: plazo de cancelacion configurable ----------------
+
+    @Test
+    void testCancellationPolicy_WithoutSavedRow_Is48Hours() {
+        when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.empty());
+
+        assertEquals(48, service.getCancellationPolicy().minNoticeHours());
+    }
+
+    @Test
+    void testCancellationPolicy_ReadsTheStoredValueEveryTime() {
+        SystemSettingsEntity stored = new SystemSettingsEntity();
+        stored.setBookingWindowWeeks(4);
+        stored.setCancellationNoticeHours(24);
+        when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(stored));
+
+        assertEquals(24, service.getCancellationPolicy().minNoticeHours());
+        stored.setCancellationNoticeHours(6);
+        assertEquals(6, service.getCancellationPolicy().minNoticeHours());
+    }
+
+    @Test
+    void testUpdateCancellationNotice_SavesTheNewValue() {
+        SystemSettingsEntity stored = new SystemSettingsEntity();
+        stored.setBookingWindowWeeks(4);
+        when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.of(stored));
+        when(repository.save(any(SystemSettingsEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertEquals(12, service.updateCancellationNoticeHours(12).minNoticeHours());
+        assertEquals(12, stored.getCancellationNoticeHours());
+        assertEquals(4, stored.getBookingWindowWeeks());
+    }
+
+    @Test
+    void testUpdateCancellationNotice_CreatesRowWithDefaultsWhenMissing() {
+        when(repository.findFirstByOrderByIdAsc()).thenReturn(Optional.empty());
+        when(repository.save(any(SystemSettingsEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+        service.updateCancellationNoticeHours(72);
+
+        ArgumentCaptor<SystemSettingsEntity> captor = ArgumentCaptor.forClass(SystemSettingsEntity.class);
+        verify(repository).save(captor.capture());
+        assertEquals(72, captor.getValue().getCancellationNoticeHours());
+        assertEquals(SystemSettingsService.DEFAULT_BOOKING_WINDOW_WEEKS, captor.getValue().getBookingWindowWeeks());
+    }
+
+    @Test
+    void testUpdateCancellationNotice_InvalidValuesAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> service.updateCancellationNoticeHours(0));
+        assertThrows(IllegalArgumentException.class, () -> service.updateCancellationNoticeHours(721));
+        assertThrows(IllegalArgumentException.class, () -> service.updateCancellationNoticeHours(null));
+        verify(repository, never()).save(any());
+    }
 }

@@ -1,5 +1,7 @@
 package co.edu.unicauca.piedrazul.appointments.application;
 
+import co.edu.unicauca.piedrazul.appointments.domain.CancellationPolicy;
+import co.edu.unicauca.piedrazul.appointments.domain.CancellationReason;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
@@ -13,6 +15,7 @@ import co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto.Pati
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
 import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
+import co.edu.unicauca.piedrazul.scheduling.application.SystemSettingsService;
 
 import org.springframework.cglib.core.Local;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -25,9 +28,11 @@ import org.springframework.web.server.ResponseStatusException;
 
 import org.slf4j.*;
 
+import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
-import java.time.temporal.ChronoUnit;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
@@ -43,16 +48,27 @@ public class AppointmentService {
     private final FindPatientUseCase findPatient;
     private final ProfessionalService professionalService;
     private final BookingRulesService bookingRules;
+    private final SystemSettingsService systemSettings;
+
+    /** Hora de Colombia: el plazo de cancelacion se cuenta en hora local aunque el servidor este en UTC. */
+    private Clock clock = Clock.system(ZoneId.of("America/Bogota"));
 
     public AppointmentService(
             AppointmentRepository repository,
             FindPatientUseCase findPatient,
             ProfessionalService professionalService,
-            BookingRulesService bookingRules) {
+            BookingRulesService bookingRules,
+            SystemSettingsService systemSettings) {
         this.repository = repository;
         this.findPatient = findPatient;
         this.professionalService = professionalService;
         this.bookingRules = bookingRules;
+        this.systemSettings = systemSettings;
+    }
+
+    /** Solo para pruebas: fija la fecha y hora actuales. */
+    void setClock(Clock clock) {
+        this.clock = clock;
     }
 
     public AppointmentEntity createAppointment(CreateAppointmentCommand command) {
@@ -418,37 +434,50 @@ public class AppointmentService {
         return new PatientAppointmentHistoryResponse(PatientResponse.from(patient), items);
     }
 
+    /**
+     * CR-01: el paciente cancela su cita con un motivo de la lista. Solo puede hacerlo si faltan
+     * al menos las horas que configuro el administrador (por defecto 48). La regla esta en el
+     * dominio ({@link CancellationPolicy}) y el plazo se lee en cada cancelacion.
+     */
     public AppointmentEntity cancelAppointment(
             AppointmentEntity appointment,
-            String cancellationReason) {
+            String reasonCode,
+            String detail) {
 
-        if (cancellationReason == null || cancellationReason.trim().isEmpty()) {
-            throw new IllegalArgumentException(
-                    "El motivo de la cancelación es obligatorio.");
-        }
+        String description = CancellationReason.from(reasonCode).describe(detail);
+        ensureNotCancelled(appointment);
 
-        if (isCancelled(appointment)) {
-            throw new IllegalArgumentException(
-                    "La cita ya se encuentra cancelada.");
-        }
+        systemSettings.getCancellationPolicy().ensureAllows(
+                appointment.getAppointmentDate().atTime(appointment.getStartTime()),
+                LocalDateTime.now(clock));
 
-        long diasRestantes = ChronoUnit.DAYS.between(
-                LocalDate.now(),
-                appointment.getAppointmentDate());
-
-        if (diasRestantes < 2) {
-            throw new IllegalArgumentException(
-                    "La cita no puede cancelarse con menos de dos dias de anticipación.");
-        }
-
-        appointment.setStatus("CANCELLED");
-        appointment.setCancellationReason(cancellationReason.trim());
-
-        return repository.save(appointment);
+        return markCancelled(appointment, description);
     }
 
-    public AppointmentEntity cancelAppointment(
-            AppointmentEntity appointment) {
-        return cancelAppointment(appointment, "Cancelada por la administracion de Piedra Azul");
+    /**
+     * CR-01: el agendador o el administrador cancelan cualquier cita (por ejemplo, porque el medico
+     * no puede atender). Tambien eligen el motivo de la lista, pero no aplica el plazo del paciente.
+     * La cita no se borra: queda CANCELADA en el historial y la franja se libera.
+     */
+    public AppointmentEntity cancelAppointmentAsStaff(
+            AppointmentEntity appointment,
+            String reasonCode,
+            String detail) {
+
+        String description = CancellationReason.from(reasonCode).describe(detail);
+        ensureNotCancelled(appointment);
+        return markCancelled(appointment, description);
+    }
+
+    private void ensureNotCancelled(AppointmentEntity appointment) {
+        if (isCancelled(appointment)) {
+            throw new IllegalArgumentException("La cita ya se encuentra cancelada.");
+        }
+    }
+
+    private AppointmentEntity markCancelled(AppointmentEntity appointment, String description) {
+        appointment.setStatus("CANCELLED");
+        appointment.setCancellationReason(description);
+        return repository.save(appointment);
     }
 }

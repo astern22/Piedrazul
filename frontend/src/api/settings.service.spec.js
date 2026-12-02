@@ -78,4 +78,20 @@ describe('appointmentService.list (E4-HU01: listar citas)', () => {
     expect(config.params.professionalId).toBeUndefined()
     expect(config.params.date).toBeUndefined()
   })
+
+  it('getCancellationPolicy: consulta el plazo y los motivos (CR-01)', async () => {
+    const policy = { minNoticeHours: 48, reasons: [{ code: 'VIAJE', label: 'Viaje', requiresDetail: false }] }
+    apiClient.get.mockResolvedValueOnce({ data: policy })
+
+    await expect(settingsService.getCancellationPolicy()).resolves.toEqual(policy)
+    expect(apiClient.get).toHaveBeenCalledWith('/api/settings/cancellation-policy')
+  })
+
+  it('updateCancellationPolicy: envia las horas como numero (CR-01)', async () => {
+    apiClient.put.mockResolvedValueOnce({ data: { minNoticeHours: 24, reasons: [] } })
+
+    await settingsService.updateCancellationPolicy('24')
+
+    expect(apiClient.put).toHaveBeenCalledWith('/api/settings/cancellation-policy', { minNoticeHours: 24 })
+  })
 })

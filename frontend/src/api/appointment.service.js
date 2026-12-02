@@ -116,15 +116,23 @@ export const appointmentService = {
    * @param {number|string} id - ID de la cita a eliminar
    * @returns {Promise<void>}
    */
-  async delete(id) {
-    const response = await apiClient.delete(`/api/appointments/${id}`)
+  async delete(id, reason, detail) {
+    // CR-01: el personal tambien elige el motivo de la lista; la cita queda CANCELADA (no se borra)
+    const response = await apiClient.delete(`/api/appointments/${id}`, {
+      data: { reason, detail },
+    })
     return response.data
   },
 
-  async cancel(id, reason) {
+  /**
+   * El paciente cancela su cita con un motivo de la lista (CR-01), dentro del plazo vigente.
+   * @param {number|string} id
+   * @param {string} reason - VIAJE, SALUD, TRABAJO u OTRO
+   * @param {string} [detail] - obligatorio si el motivo es OTRO
+   */
+  async cancel(id, reason, detail) {
     const response = await apiClient.delete(`/api/appointments/me/cancel/${id}`, {
-      data: { reason },
-      params: { reason },
+      data: { reason, detail },
     })
     return response.data
   },
