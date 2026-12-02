@@ -11,7 +11,6 @@ import org.springframework.stereotype.Service;
 
 import java.time.LocalDate;
 import java.time.LocalTime;
-import java.util.ArrayList;
 import java.util.List;
 
 @Service
@@ -20,17 +19,25 @@ public class AvailableSlotService {
     private final WeeklyAvailabilityRepository availabilityRepository;
     private final ProfessionalRepository professionalRepository;
     private final AppointmentService appointmentService;
+    private final SystemSettingsService settingsService;
 
     public AvailableSlotService(
             WeeklyAvailabilityRepository availabilityRepository,
             ProfessionalRepository professionalRepository,
-            AppointmentService appointmentService) {
+            AppointmentService appointmentService,
+            SystemSettingsService settingsService) {
 
         this.availabilityRepository = availabilityRepository;
         this.professionalRepository = professionalRepository;
         this.appointmentService = appointmentService;
+        this.settingsService = settingsService;
     }
 
+    /**
+     * Franjas libres de un profesional en una fecha. Solo se ofrecen fechas desde hoy
+     * hasta el final de la ventana de agendamiento configurada por el administrador,
+     * y en el dia de hoy unicamente las franjas que aun no han empezado.
+     */
     public List<AvailableSlotResponse> getAvailableSlots(
             Long professionalId,
             LocalDate date) {
@@ -42,6 +49,14 @@ public class AvailableSlotService {
 
         if (!Boolean.TRUE.equals(professional.getActive())) {
             throw new RuntimeException("El profesional no esta activo");
+        }
+
+        LocalDate today = LocalDate.now();
+        LocalDate lastBookableDate =
+                today.plusWeeks(settingsService.getBookingWindowWeeks());
+
+        if (date.isBefore(today) || date.isAfter(lastBookableDate)) {
+            return List.of();
         }
 
         int dayOfWeek = date.getDayOfWeek().getValue();
@@ -62,82 +77,21 @@ public class AvailableSlotService {
                         date
                 );
 
-        List<AvailableSlotResponse> availableSlots =
-                new ArrayList<>();
-
         int interval =
-                professional.getAppointmentIntervalMinutes();
+                professional.getAppointmentIntervalMinutes() == null
+                        ? 0
+                        : professional.getAppointmentIntervalMinutes();
 
-        for (LocalTime[] range : mergeOverlappingRanges(availabilities)) {
+        boolean isToday = date.equals(today);
+        LocalTime now = LocalTime.now();
 
-            LocalTime currentTime = range[0];
-            LocalTime rangeEnd = range[1];
-
-            while (!currentTime.plusMinutes(interval)
-                    .isAfter(rangeEnd)) {
-
-                LocalTime slotStart = currentTime;
-
-                LocalTime slotEnd =
-                        currentTime.plusMinutes(interval);
-
-                boolean occupied =
-                        appointments.stream()
-                                .anyMatch(appointment ->
-                                        slotStart.isBefore(
-                                                appointment.getEndTime()
-                                        )
-                                                &&
-                                                slotEnd.isAfter(
-                                                        appointment.getStartTime()
-                                                )
-                                );
-
-                if (!occupied) {
-                    availableSlots.add(
-                            new AvailableSlotResponse(
-                                    slotStart,
-                                    slotEnd
-                            )
-                    );
-                }
-
-                currentTime = slotEnd;
-            }
-        }
-
-        return availableSlots;
-    }
-
-    /**
-     * Une los rangos que se cruzan para no generar franjas duplicadas
-     * cuando existen horarios solapados registrados previamente.
-     */
-    private List<LocalTime[]> mergeOverlappingRanges(
-            List<WeeklyAvailabilityEntity> availabilities) {
-
-        List<WeeklyAvailabilityEntity> sorted = availabilities.stream()
-                .sorted(java.util.Comparator.comparing(WeeklyAvailabilityEntity::getStartTime))
+        return SlotGrid.buildSlots(availabilities, interval)
+                .stream()
+                .filter(slot -> !isToday || slot.startTime().isAfter(now))
+                .filter(slot -> appointments.stream()
+                        .noneMatch(appointment ->
+                                slot.startTime().isBefore(appointment.getEndTime())
+                                        && slot.endTime().isAfter(appointment.getStartTime())))
                 .toList();
-
-        List<LocalTime[]> merged = new ArrayList<>();
-
-        for (WeeklyAvailabilityEntity availability : sorted) {
-            if (!merged.isEmpty()) {
-                LocalTime[] last = merged.get(merged.size() - 1);
-                if (availability.getStartTime().isBefore(last[1])) {
-                    if (availability.getEndTime().isAfter(last[1])) {
-                        last[1] = availability.getEndTime();
-                    }
-                    continue;
-                }
-            }
-            merged.add(new LocalTime[]{
-                    availability.getStartTime(),
-                    availability.getEndTime()
-            });
-        }
-
-        return merged;
     }
 }

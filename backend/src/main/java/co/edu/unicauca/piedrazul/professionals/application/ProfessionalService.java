@@ -148,6 +148,12 @@ public class ProfessionalService {
         }
 
         ProfessionalEntity professional = findById(id);
+        if (!Boolean.TRUE.equals(professional.getActive())) {
+            throw new IllegalArgumentException(
+                    "El profesional no se encuentra activo. No se puede modificar su configuracion."
+            );
+        }
+
         professional.setAppointmentIntervalMinutes(minutes);
 
         return repository.save(professional);
@@ -191,6 +197,13 @@ public class ProfessionalService {
 
     public List<ProfessionalEntity> findActive() {
         return repository.findByActiveTrue();
+    }
+
+    public boolean belongsToUser(Long professionalId, String username) {
+        return userRepository.findByUsername(username)
+                .flatMap(user -> repository.findByUserId(user.getId()))
+                .map(professional -> professional.getId().equals(professionalId))
+                .orElse(false);
     }
 
     public ProfessionalEntity findById(Long id) {

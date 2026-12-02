@@ -8,9 +8,11 @@ import co.edu.unicauca.piedrazul.appointments.application.AppointmentService;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentRequest;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentListItemResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.AppointmentResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.CancelAppointmentRequest;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -79,6 +81,22 @@ public class AppointmentController {
         }
     }
 
+    @PatchMapping("/{id}/reschedule")
+    public ResponseEntity<?> rescheduleAppointment(@PathVariable Long id,
+            @Valid @RequestBody RescheduleAppointmentRequest request, Authentication authentication) {
+        boolean canManageAll = authentication.getAuthorities().stream()
+                .anyMatch(authority -> "ROLE_ADMIN".equals(authority.getAuthority())
+                        || "ROLE_SCHEDULER".equals(authority.getAuthority()));
+        try {
+            return ResponseEntity
+                    .ok(service.rescheduleAppointment(id, request, authentication.getName(), canManageAll));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
+        } catch (org.springframework.web.server.ResponseStatusException e) {
+            return ResponseEntity.status(e.getStatusCode()).body(Map.of("message", e.getReason()));
+        }
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<AppointmentEntity> getAppointmentById(@PathVariable Long id) {
         AppointmentEntity appointment = service.getAppointmentById(id);
@@ -122,14 +140,26 @@ public class AppointmentController {
         return ResponseEntity.ok(service.getAppointmentHistoryByDocument(documentNumber));
     }
 
+    /**
+     * El agendador o el administrador cancela una cita con un motivo de la lista (CR-01).
+     * La cita no se borra: queda CANCELADA y la franja se libera.
+     */
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> deleteAppointment(@PathVariable Long id) {
+    public ResponseEntity<?> deleteAppointment(@PathVariable Long id,
+            @RequestBody(required = false) CancelAppointmentRequest body,
+            @RequestParam(value = "reason", required = false) String reasonParam,
+            @RequestParam(value = "detail", required = false) String detailParam) {
         AppointmentEntity existingAppointment = service.getAppointmentById(id);
-        if (existingAppointment != null) {
-            service.deleteAppointment(id);
-            return ResponseEntity.noContent().build();
-        } else {
+        if (existingAppointment == null) {
             return ResponseEntity.notFound().build();
+        }
+        try {
+            AppointmentEntity cancelled = service.cancelAppointmentAsStaff(existingAppointment,
+                    firstNonBlank(body != null ? body.getReason() : null, reasonParam),
+                    firstNonBlank(body != null ? body.getDetail() : null, detailParam));
+            return ResponseEntity.ok(cancelled);
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("message", e.getMessage()));
         }
     }
 
@@ -143,31 +173,43 @@ public class AppointmentController {
                 date);
     }
 
+    /**
+     * Listado para el personal (agendador, medico, administrador): citas con nombre
+     * y documento
+     * del paciente, ordenadas por hora. Se usa tanto para la tabla como para
+     * exportar a CSV.
+     * Los filtros son opcionales; por defecto no incluye las canceladas.
+     */
+    @GetMapping("/list")
+    public ResponseEntity<List<AppointmentListItemResponse>> list(
+            @RequestParam(required = false) Long professionalId,
+            @RequestParam(required = false) LocalDate date,
+            @RequestParam(defaultValue = "false") boolean includeCancelled) {
+
+        return ResponseEntity.ok(service.listAppointments(professionalId, date, includeCancelled));
+    }
+
     private boolean isPatient(Authentication authentication) {
         return authentication != null && authentication.getAuthorities().stream()
                 .anyMatch(a -> "ROLE_PATIENT".equals(a.getAuthority()));
     }
 
-    @RequestMapping(value = "/me/cancel/{id}", method = {RequestMethod.DELETE, RequestMethod.POST, RequestMethod.PUT})
+    @RequestMapping(value = "/me/cancel/{id}", method = { RequestMethod.DELETE, RequestMethod.POST, RequestMethod.PUT })
     public ResponseEntity<?> cancelAppointmentById(
             @PathVariable Long id,
             @RequestBody(required = false) CancelAppointmentRequest body,
             @RequestParam(value = "reason", required = false) String reasonParam,
             @RequestParam(value = "motivo", required = false) String motivoParam,
+            @RequestParam(value = "detail", required = false) String detailParam,
             Authentication auth) {
 
-        String reason = null;
-        if (body != null && body.getReason() != null && !body.getReason().trim().isEmpty()) {
-            reason = body.getReason().trim();
-        } else if (reasonParam != null && !reasonParam.trim().isEmpty()) {
-            reason = reasonParam.trim();
-        } else if (motivoParam != null && !motivoParam.trim().isEmpty()) {
-            reason = motivoParam.trim();
-        }
+        // CR-01: el motivo se elige de la lista (VIAJE, SALUD, TRABAJO u OTRO con detalle)
+        String reason = firstNonBlank(body != null ? body.getReason() : null, reasonParam, motivoParam);
+        String detail = firstNonBlank(body != null ? body.getDetail() : null, detailParam);
 
-        if (reason == null || reason.trim().isEmpty()) {
+        if (reason == null) {
             return ResponseEntity.badRequest()
-                    .body(Map.of("message", "El motivo de la cancelación es obligatorio."));
+                    .body(Map.of("message", "Selecciona el motivo de la cancelación."));
         }
 
         AppointmentEntity existingAppointment = service.getAppointmentById(id);
@@ -186,7 +228,7 @@ public class AppointmentController {
         }
 
         try {
-            AppointmentEntity app = service.cancelAppointment(existingAppointment, reason);
+            AppointmentEntity app = service.cancelAppointment(existingAppointment, reason, detail);
 
             return ResponseEntity.ok(app);
 
@@ -194,5 +236,14 @@ public class AppointmentController {
             return ResponseEntity.badRequest()
                     .body(Map.of("message", e.getMessage()));
         }
+    }
+
+    private static String firstNonBlank(String... values) {
+        for (String value : values) {
+            if (value != null && !value.trim().isEmpty()) {
+                return value.trim();
+            }
+        }
+        return null;
     }
 }

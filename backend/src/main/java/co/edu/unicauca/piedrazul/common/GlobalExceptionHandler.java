@@ -1,5 +1,7 @@
 package co.edu.unicauca.piedrazul.common;
 
+import co.edu.unicauca.piedrazul.patients.domain.exception.PatientDomainException;
+import co.edu.unicauca.piedrazul.patients.domain.exception.PatientNotFoundException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
@@ -8,6 +10,7 @@ import org.springframework.security.core.AuthenticationException;
 import org.springframework.web.bind.MethodArgumentNotValidException;
 import org.springframework.web.bind.annotation.ExceptionHandler;
 import org.springframework.web.bind.annotation.RestControllerAdvice;
+import org.springframework.web.method.annotation.MethodArgumentTypeMismatchException;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.util.Map;
@@ -41,6 +44,25 @@ public class GlobalExceptionHandler {
     public ResponseEntity<Map<String, String>> handleStatus(ResponseStatusException ex) {
         String reason = ex.getReason() != null ? ex.getReason() : "Error en la solicitud";
         return body(HttpStatus.valueOf(ex.getStatusCode().value()), reason);
+    }
+
+    @ExceptionHandler(PatientNotFoundException.class)
+    public ResponseEntity<Map<String, String>> handlePatientNotFound(PatientNotFoundException ex) {
+        return body(HttpStatus.NOT_FOUND, ex.getMessage());
+    }
+
+    @ExceptionHandler(PatientDomainException.class)
+    public ResponseEntity<Map<String, String>> handlePatientDomain(PatientDomainException ex) {
+        return body(HttpStatus.BAD_REQUEST, ex.getMessage());
+    }
+
+    @ExceptionHandler(MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<Map<String, String>> handleTypeMismatch(MethodArgumentTypeMismatchException ex) {
+        // Por ejemplo ?year=abc o ?date=no-es-fecha: es un error del cliente, no del servidor
+        return body(
+                HttpStatus.BAD_REQUEST,
+                "El valor del parametro '" + ex.getName() + "' no es valido."
+        );
     }
 
     @ExceptionHandler(RuntimeException.class)

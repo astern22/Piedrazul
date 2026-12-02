@@ -1,5 +1,7 @@
 package co.edu.unicauca.piedrazul.scheduling.application;
 
+import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalRepository;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityEntity;
 import co.edu.unicauca.piedrazul.scheduling.infrastructure.persistence.WeeklyAvailabilityRepository;
 import co.edu.unicauca.piedrazul.scheduling.presentation.dto.WeeklyAvailabilityRequest;
@@ -24,6 +26,9 @@ class WeeklyAvailabilityServiceTest {
     @Mock
     private WeeklyAvailabilityRepository repository;
 
+    @Mock
+    private ProfessionalRepository professionalRepository;
+
     @InjectMocks
     private WeeklyAvailabilityService service;
 
@@ -38,6 +43,12 @@ class WeeklyAvailabilityServiceTest {
         sampleEntity.setStartTime(LocalTime.of(8, 0));
         sampleEntity.setEndTime(LocalTime.of(12, 0));
         sampleEntity.setActive(true);
+
+        ProfessionalEntity activeProfessional = new ProfessionalEntity();
+        activeProfessional.setId(10L);
+        activeProfessional.setActive(true);
+        lenient().when(professionalRepository.findById(10L))
+                .thenReturn(Optional.of(activeProfessional));
     }
 
     @Test

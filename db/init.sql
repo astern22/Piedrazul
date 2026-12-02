@@ -119,7 +119,9 @@ CREATE TABLE patients (
 CREATE TABLE system_settings (
     id BIGSERIAL PRIMARY KEY,
 
-    booking_window_weeks INTEGER NOT NULL
+    booking_window_weeks INTEGER NOT NULL,
+    -- CR-01: horas minimas de anticipacion para que un paciente cancele
+    cancellation_notice_hours INTEGER NOT NULL DEFAULT 48
 );
 
 CREATE TABLE weekly_availability (

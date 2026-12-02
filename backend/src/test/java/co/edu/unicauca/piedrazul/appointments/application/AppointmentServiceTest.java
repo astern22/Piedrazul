@@ -3,15 +3,18 @@ package co.edu.unicauca.piedrazul.appointments.application;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentEntity;
 import co.edu.unicauca.piedrazul.appointments.infrastructure.persistence.AppointmentRepository;
 import co.edu.unicauca.piedrazul.appointments.presentation.command.CreateAppointmentCommand;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientEntity;
-import co.edu.unicauca.piedrazul.patients.infrastructure.persistence.PatientRepository;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserEntity;
 import co.edu.unicauca.piedrazul.users.infrastructure.persistence.UserRepository;
-import co.edu.unicauca.piedrazul.patients.application.PatientService;
-import co.edu.unicauca.piedrazul.patients.presentation.dto.PatientResponse;
+import co.edu.unicauca.piedrazul.patients.application.port.in.FindPatientUseCase;
+import co.edu.unicauca.piedrazul.patients.application.port.in.PatientDetails;
+import co.edu.unicauca.piedrazul.patients.infrastructure.adapter.in.web.dto.PatientResponse;
 import co.edu.unicauca.piedrazul.appointments.presentation.dto.PatientAppointmentHistoryResponse;
+import co.edu.unicauca.piedrazul.appointments.presentation.dto.RescheduleAppointmentRequest;
 import co.edu.unicauca.piedrazul.professionals.application.ProfessionalService;
 import co.edu.unicauca.piedrazul.professionals.infrastructure.persistence.ProfessionalEntity;
+import co.edu.unicauca.piedrazul.scheduling.application.BookingRulesService;
+import co.edu.unicauca.piedrazul.scheduling.application.SystemSettingsService;
+import co.edu.unicauca.piedrazul.appointments.domain.CancellationPolicy;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
@@ -21,7 +24,10 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.web.server.ResponseStatusException;
 
+import java.time.Clock;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.ZoneId;
 import java.time.LocalTime;
 import java.util.Collections;
 import java.util.List;
@@ -44,13 +50,16 @@ class AppointmentServiceTest {
     private UserRepository userRepository;
 
     @Mock
-    private PatientRepository patientRepository;
-
-    @Mock
-    private PatientService patientService;
+    private FindPatientUseCase patientService;
 
     @Mock
     private ProfessionalService professionalService;
+
+    @Mock
+    private BookingRulesService bookingRules;
+
+    @Mock
+    private SystemSettingsService systemSettings;
 
     @InjectMocks
     private AppointmentService service;
@@ -67,6 +76,45 @@ class AppointmentServiceTest {
         sampleEntity.setStartTime(LocalTime.of(9, 0));
         sampleEntity.setEndTime(LocalTime.of(10, 0));
         sampleEntity.setStatus("SCHEDULED");
+    }
+
+    @Test
+    void reschedulingKeepsPatientProfessionalAndStatus() {
+        LocalDate date = LocalDate.now().plusDays(3);
+        var request = new RescheduleAppointmentRequest(date, LocalTime.of(10, 0), LocalTime.of(10, 30));
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(sampleEntity));
+        when(professionalService.belongsToUser(20L, "medico")).thenReturn(true);
+        when(repository.saveAndFlush(sampleEntity)).thenReturn(sampleEntity);
+
+        AppointmentEntity result = service.rescheduleAppointment(1L, request, "medico", false);
+
+        assertEquals(date, result.getAppointmentDate());
+        assertEquals(request.startTime(), result.getStartTime());
+        assertEquals(request.endTime(), result.getEndTime());
+        assertEquals(10L, result.getPatientId());
+        assertEquals(20L, result.getProfessionalId());
+        assertEquals("RESCHEDULED", result.getStatus());
+        verify(bookingRules).validateBookable(20L, date, request.startTime(), request.endTime());
+    }
+
+    @Test
+    void reschedulingRejectsAnOccupiedSlotWithoutChangingTheAppointment() {
+        LocalDate date = LocalDate.now().plusDays(3);
+        var request = new RescheduleAppointmentRequest(date, LocalTime.of(10, 0), LocalTime.of(10, 30));
+        var occupied = new AppointmentEntity();
+        occupied.setId(2L);
+        occupied.setStartTime(request.startTime());
+        occupied.setEndTime(request.endTime());
+        occupied.setStatus("SCHEDULED");
+        when(repository.findByIdForUpdate(1L)).thenReturn(Optional.of(sampleEntity));
+        when(repository.findByProfessionalIdAndAppointmentDate(20L, date)).thenReturn(List.of(occupied));
+
+        var error = assertThrows(ResponseStatusException.class,
+                () -> service.rescheduleAppointment(1L, request, "agendador", true));
+
+        assertEquals(409, error.getStatusCode().value());
+        assertNotEquals(date, sampleEntity.getAppointmentDate());
+        verify(repository, never()).saveAndFlush(any());
     }
 
     @Test
@@ -315,8 +363,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetAppointmentsByUsername_OnlyReturnsOwnAppointments() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
         when(repository.findByPatientId(10L)).thenReturn(List.of(sampleEntity));
 
         List<AppointmentEntity> result = service.getAppointmentsByUsername("ana", null, null);
@@ -329,8 +377,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetAppointmentsByUsername_FiltersWithinOwnAppointments() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
         when(repository.findByPatientId(10L)).thenReturn(List.of(sampleEntity));
 
         assertEquals(1, service.getAppointmentsByUsername("ana", 20L, LocalDate.of(2026, 10, 15)).size());
@@ -340,8 +388,8 @@ class AppointmentServiceTest {
 
     @Test
     void testGetPatientIdByUsername() {
-        PatientResponse patient = new PatientResponse(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
-        when(patientService.findByCurrentUser("ana")).thenReturn(patient);
+        PatientDetails patient = new PatientDetails(10L, 5L, "123", null, null, "Ana", "ana@mail.com");
+        when(patientService.findByUsername("ana")).thenReturn(patient);
 
         assertEquals(10L, service.getPatientIdByUsername("ana"));
     }
@@ -353,7 +401,7 @@ class AppointmentServiceTest {
     @Test
     void testCA1_GetAppointmentHistory_SuccessWithRecords() {
         String doc = "1061789234";
-        PatientResponse patient = new PatientResponse(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
+        PatientDetails patient = new PatientDetails(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
                 "Carlos Gomez", "carlos@mail.com");
         when(patientService.findOptionalByDocumentNumber(doc)).thenReturn(Optional.of(patient));
 
@@ -380,7 +428,7 @@ class AppointmentServiceTest {
         PatientAppointmentHistoryResponse response = service.getAppointmentHistoryByDocument(doc);
 
         assertNotNull(response);
-        assertEquals(patient, response.patient());
+        assertEquals(PatientResponse.from(patient), response.patient());
         assertEquals(1, response.appointments().size());
         var item = response.appointments().getFirst();
         assertEquals(101L, item.id());
@@ -394,7 +442,7 @@ class AppointmentServiceTest {
     @Test
     void testCA2_GetAppointmentHistory_PatientWithoutAppointments() {
         String doc = "1061789234";
-        PatientResponse patient = new PatientResponse(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
+        PatientDetails patient = new PatientDetails(10L, 2L, doc, "3001234567", LocalDate.of(1995, 5, 20),
                 "Carlos Gomez", "carlos@mail.com");
         when(patientService.findOptionalByDocumentNumber(doc)).thenReturn(Optional.of(patient));
         when(repository.findByPatientIdOrderByAppointmentDateDescStartTimeDesc(10L))
@@ -403,7 +451,7 @@ class AppointmentServiceTest {
         PatientAppointmentHistoryResponse response = service.getAppointmentHistoryByDocument(doc);
 
         assertNotNull(response);
-        assertEquals(patient, response.patient());
+        assertEquals(PatientResponse.from(patient), response.patient());
         assertTrue(response.appointments().isEmpty());
     }
 
@@ -428,82 +476,126 @@ class AppointmentServiceTest {
     }
 
     // ==========================================
-    // E3-HU03: Cancelación de citas por paciente
+    // E3-HU03 + CR-01: cancelacion con plazo configurable y motivo de la lista
     // ==========================================
 
-    @Test
-    void testCancelAppointment_SuccessWithReason() {
-        LocalDate futureDate = LocalDate.now().plusDays(5);
-        sampleEntity.setAppointmentDate(futureDate);
-        sampleEntity.setStatus("SCHEDULED");
+    private static final ZoneId BOGOTA = ZoneId.of("America/Bogota");
+    /** "Ahora" fijo: lunes 7 de diciembre de 2026 a las 10:00 en Bogota. */
+    private static final LocalDateTime NOW = LocalDateTime.of(2026, 12, 7, 10, 0);
 
+    /** Deja la cita a {@code hoursLeft} horas de "ahora" y fija la politica vigente. */
+    private void appointmentIn(int hoursLeft, int noticeHours) {
+        service.setClock(Clock.fixed(NOW.atZone(BOGOTA).toInstant(), BOGOTA));
+        LocalDateTime start = NOW.plusHours(hoursLeft);
+        sampleEntity.setAppointmentDate(start.toLocalDate());
+        sampleEntity.setStartTime(start.toLocalTime());
+        sampleEntity.setEndTime(start.toLocalTime().plusMinutes(30));
+        sampleEntity.setStatus("SCHEDULED");
+        when(systemSettings.getCancellationPolicy()).thenReturn(CancellationPolicy.ofHours(noticeHours));
+    }
+
+    @Test
+    void testCancelAppointment_ReasonFromTheList() {
+        appointmentIn(72, 48);
         when(repository.save(any(AppointmentEntity.class))).thenAnswer(i -> i.getArgument(0));
 
-        AppointmentEntity cancelled = service.cancelAppointment(sampleEntity, "Problema personal de fuerza mayor");
+        AppointmentEntity cancelled = service.cancelAppointment(sampleEntity, "SALUD", null);
 
-        assertNotNull(cancelled);
         assertEquals("CANCELLED", cancelled.getStatus());
-        assertEquals("Problema personal de fuerza mayor", cancelled.getCancellationReason());
+        assertEquals("Salud", cancelled.getCancellationReason());
         verify(repository).save(sampleEntity);
     }
 
     @Test
-    void testCancelAppointment_MissingReason_ThrowsException() {
-        LocalDate futureDate = LocalDate.now().plusDays(5);
-        sampleEntity.setAppointmentDate(futureDate);
+    void testCancelAppointment_OtherRequiresWrittenReason() {
+        appointmentIn(72, 48);
+        when(repository.save(any(AppointmentEntity.class))).thenAnswer(i -> i.getArgument(0));
 
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> service.cancelAppointment(sampleEntity, "OTRO", "   "));
+        assertEquals("Si eliges «Otro» debes escribir el motivo de la cancelación.", ex.getMessage());
+
+        AppointmentEntity cancelled = service.cancelAppointment(sampleEntity, "OTRO", "Calamidad doméstica");
+        assertEquals("Otro: Calamidad doméstica", cancelled.getCancellationReason());
+    }
+
+    @Test
+    void testCancelAppointment_ReasonOutsideTheList_IsRejected() {
         IllegalArgumentException ex1 = assertThrows(IllegalArgumentException.class,
-                () -> service.cancelAppointment(sampleEntity, null));
-        assertEquals("El motivo de la cancelación es obligatorio.", ex1.getMessage());
-
-        IllegalArgumentException ex2 = assertThrows(IllegalArgumentException.class,
-                () -> service.cancelAppointment(sampleEntity, "   "));
-        assertEquals("El motivo de la cancelación es obligatorio.", ex2.getMessage());
+                () -> service.cancelAppointment(sampleEntity, null, null));
+        assertEquals("Selecciona el motivo de la cancelación de la lista: Viaje, Salud, Trabajo u Otro.",
+                ex1.getMessage());
+        assertThrows(IllegalArgumentException.class,
+                () -> service.cancelAppointment(sampleEntity, "Porque si", null));
 
         verify(repository, never()).save(any());
     }
 
     @Test
     void testCancelAppointment_AlreadyCancelled_ThrowsException() {
-        LocalDate futureDate = LocalDate.now().plusDays(5);
-        sampleEntity.setAppointmentDate(futureDate);
         sampleEntity.setStatus("CANCELLED");
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.cancelAppointment(sampleEntity, "Nuevo motivo"));
+                () -> service.cancelAppointment(sampleEntity, "VIAJE", null));
         assertEquals("La cita ya se encuentra cancelada.", ex.getMessage());
 
         verify(repository, never()).save(any());
     }
 
     @Test
-    void testCancelAppointment_LessThanTwoDays_ThrowsException() {
-        sampleEntity.setAppointmentDate(LocalDate.now().plusDays(1));
-        sampleEntity.setStatus("SCHEDULED");
+    void testCancelAppointment_InsideTheConfiguredNotice_ShowsTheCurrentDeadline() {
+        appointmentIn(30, 48);
 
         IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
-                () -> service.cancelAppointment(sampleEntity, "No podré asistir"));
-        assertEquals("La cita no puede cancelarse con menos de dos dias de anticipación.", ex.getMessage());
+                () -> service.cancelAppointment(sampleEntity, "TRABAJO", null));
+        assertEquals("Solo puedes cancelar una cita con al menos 48 horas de anticipación (plazo vigente). "
+                + "A tu cita le faltan 30 horas.", ex.getMessage());
 
         verify(repository, never()).save(any());
     }
 
     @Test
-    void testCancelAppointment_FreesSlotInFindAppointments() {
-        LocalDate futureDate = LocalDate.now().plusDays(5);
-        sampleEntity.setAppointmentDate(futureDate);
-        sampleEntity.setStatus("SCHEDULED");
+    void testCancelAppointment_NewPolicyAppliesImmediately() {
+        // Misma cita a 30 horas: con 48 h no se puede; el administrador baja el plazo a 24 h y ya se puede
+        appointmentIn(30, 48);
+        assertThrows(IllegalArgumentException.class,
+                () -> service.cancelAppointment(sampleEntity, "VIAJE", null));
 
-        when(repository.findByProfessionalIdAndAppointmentDate(20L, futureDate))
+        when(systemSettings.getCancellationPolicy()).thenReturn(CancellationPolicy.ofHours(24));
+        when(repository.save(any(AppointmentEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+        assertEquals("CANCELLED", service.cancelAppointment(sampleEntity, "VIAJE", null).getStatus());
+    }
+
+    @Test
+    void testCancelAppointmentAsStaff_NoNoticeButReasonFromTheList() {
+        appointmentIn(2, 48);
+        reset(systemSettings);
+        when(repository.save(any(AppointmentEntity.class))).thenAnswer(i -> i.getArgument(0));
+
+        AppointmentEntity cancelled = service.cancelAppointmentAsStaff(
+                sampleEntity, "OTRO", "El médico no puede atender");
+
+        assertEquals("CANCELLED", cancelled.getStatus());
+        assertEquals("Otro: El médico no puede atender", cancelled.getCancellationReason());
+        verifyNoInteractions(systemSettings);
+    }
+
+    @Test
+    void testCancelAppointment_FreesSlotInFindAppointments() {
+        appointmentIn(120, 48);
+        LocalDate date = sampleEntity.getAppointmentDate();
+
+        when(repository.findByProfessionalIdAndAppointmentDate(20L, date))
                 .thenReturn(List.of(sampleEntity));
 
-        List<AppointmentEntity> activeSlots = service.findAppointments(20L, futureDate);
+        List<AppointmentEntity> activeSlots = service.findAppointments(20L, date);
         assertEquals(1, activeSlots.size());
 
         when(repository.save(any(AppointmentEntity.class))).thenAnswer(i -> i.getArgument(0));
-        service.cancelAppointment(sampleEntity, "Calamidad doméstica");
+        service.cancelAppointment(sampleEntity, "VIAJE", null);
 
-        List<AppointmentEntity> freedSlots = service.findAppointments(20L, futureDate);
+        List<AppointmentEntity> freedSlots = service.findAppointments(20L, date);
         assertTrue(freedSlots.isEmpty(), "La cita cancelada no debe ocupar la franja horaria");
     }
 }

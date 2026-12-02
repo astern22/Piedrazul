@@ -37,6 +37,9 @@ export default defineConfig({
     : {
         command: 'cd frontend && npm run dev',
         url: 'http://localhost:3000',
+        // Habilita la sesion simulada solo para este servidor de desarrollo de pruebas.
+        // Con el backend real queda deshabilitada.
+        env: { VITE_E2E_AUTH: process.env.E2E_USE_REAL_BACKEND === 'true' ? 'false' : 'true' },
         reuseExistingServer: !process.env.CI,
         timeout: 60 * 1000,
       },

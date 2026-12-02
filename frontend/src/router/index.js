@@ -10,6 +10,7 @@ import ProfessionalsView from '@/views/ProfessionalsView.vue'
 import SchedulingView from '@/views/SchedulingView.vue'
 import PatientsView from '@/views/PatientsView.vue'
 import UsersView from '@/views/UsersView.vue'
+import ReportsView from '@/views/ReportsView.vue'
 
 const router = createRouter({
   history: createWebHistory(import.meta.env.BASE_URL),
@@ -48,7 +49,7 @@ const router = createRouter({
       component: SpecialtiesView,
       meta: {
         requiresAuth: true,
-        roles: ['ADMIN', 'SCHEDULER'],
+        roles: ['ADMIN'],
         title: 'Especialidades - Piedrazul',
       },
     },
@@ -58,7 +59,7 @@ const router = createRouter({
       component: ProfessionalsView,
       meta: {
         requiresAuth: true,
-        roles: ['ADMIN', 'SCHEDULER'],
+        roles: ['ADMIN'],
         title: 'Profesionales - Piedrazul',
       },
     },
@@ -80,6 +81,16 @@ const router = createRouter({
         requiresAuth: true,
         roles: ['ADMIN', 'SCHEDULER', 'PROFESSIONAL'],
         title: 'Disponibilidad y Horarios - Piedrazul',
+      },
+    },
+    {
+      path: '/reports',
+      name: 'reports',
+      component: ReportsView,
+      meta: {
+        requiresAuth: true,
+        roles: ['PROFESSIONAL', 'ADMIN'],
+        title: 'Reportes de Citas - Piedrazul',
       },
     },
     {

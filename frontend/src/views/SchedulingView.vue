@@ -1,11 +1,20 @@
 <script setup>
+import { MAX_NOTICE_HOURS, MIN_NOTICE_HOURS, validateNoticeHours } from '@/utils/cancellation'
 import { ref, computed, onMounted } from 'vue'
-import { schedulingService, professionalService } from '@/api'
+import { schedulingService, professionalService, settingsService } from '@/api'
 import { useAuth } from '@/composables/useAuth'
-import { validateIntervalMinutes, findOverlappingAvailability } from '@/utils/validators'
+import {
+  validateIntervalMinutes,
+  validateBookingWindowWeeks,
+  findOverlappingAvailability,
+  MIN_BOOKING_WINDOW_WEEKS,
+  MAX_BOOKING_WINDOW_WEEKS,
+} from '@/utils/validators'
 import { professionalLabel, professionalName } from '@/utils/professionals'
 
-const { canManage } = useAuth()
+// Solo el administrador configura los parametros (el backend lo exige con rol ADMIN);
+// los demas roles ven la configuracion en modo lectura.
+const { isAdmin: canManage } = useAuth()
 
 // ─── Constantes de la grilla ───
 const DAYS = [
@@ -44,6 +53,12 @@ const isSaving = ref(false)
 const intervalMinutes = ref('')
 const intervalError = ref('')
 const isSavingInterval = ref(false)
+
+// Ventana de agendamiento: semanas hacia adelante en las que se habilitan citas
+const bookingWindowWeeks = ref('')
+const currentBookingWindow = ref(null)
+const bookingWindowError = ref('')
+const isSavingWindow = ref(false)
 
 // Consulta de franjas libres
 const localToday = () => {
@@ -323,7 +338,84 @@ async function handleQuerySlots() {
   }
 }
 
-onMounted(() => loadProfessionals())
+// ─── CR-01: politica de cancelacion ───
+const cancellationPolicy = ref(null)
+const cancellationNoticeHours = ref('')
+const cancellationNoticeError = ref('')
+const isSavingCancellationNotice = ref(false)
+
+async function loadCancellationPolicy() {
+  try {
+    const data = await settingsService.getCancellationPolicy()
+    cancellationPolicy.value = data
+    cancellationNoticeHours.value = data.minNoticeHours
+    cancellationNoticeError.value = ''
+  } catch (error) {
+    console.error('Error al cargar la politica de cancelacion:', error)
+  }
+}
+
+async function handleSaveCancellationNotice() {
+  errorMessage.value = ''
+  successMessage.value = ''
+  cancellationNoticeError.value = validateNoticeHours(cancellationNoticeHours.value) || ''
+  if (cancellationNoticeError.value) return
+  if (Number(cancellationNoticeHours.value) === cancellationPolicy.value?.minNoticeHours) {
+    cancellationNoticeError.value = 'El plazo es el mismo que el actual.'
+    return
+  }
+  isSavingCancellationNotice.value = true
+  try {
+    const updated = await settingsService.updateCancellationPolicy(cancellationNoticeHours.value)
+    cancellationPolicy.value = updated
+    cancellationNoticeHours.value = updated.minNoticeHours
+    successMessage.value = `Plazo de cancelación actualizado: los pacientes pueden cancelar hasta ${updated.minNoticeHours} hora(s) antes de la cita. Aplica de inmediato.`
+  } catch (error) {
+    errorMessage.value = error.message || 'No se pudo actualizar el plazo de cancelación.'
+  } finally {
+    isSavingCancellationNotice.value = false
+  }
+}
+
+async function loadBookingWindow() {
+  try {
+    const data = await settingsService.getBookingWindow()
+    currentBookingWindow.value = data
+    bookingWindowWeeks.value = data.bookingWindowWeeks
+    bookingWindowError.value = ''
+  } catch (error) {
+    console.error('Error al cargar la ventana de agendamiento:', error)
+  }
+}
+
+async function handleSaveBookingWindow() {
+  errorMessage.value = ''
+  successMessage.value = ''
+  bookingWindowError.value = validateBookingWindowWeeks(bookingWindowWeeks.value) || ''
+  if (bookingWindowError.value) return
+  if (Number(bookingWindowWeeks.value) === currentBookingWindow.value?.bookingWindowWeeks) {
+    bookingWindowError.value = 'La ventana es la misma que la actual.'
+    return
+  }
+  isSavingWindow.value = true
+  try {
+    const updated = await settingsService.updateBookingWindow(bookingWindowWeeks.value)
+    currentBookingWindow.value = updated
+    bookingWindowWeeks.value = updated.bookingWindowWeeks
+    successMessage.value = `Ventana de agendamiento actualizada: se pueden agendar citas hasta ${updated.bookingWindowWeeks} semana(s) hacia adelante (hasta el ${updated.lastBookableDate}).`
+    if (hasQueriedSlots.value) await handleQuerySlots()
+  } catch (error) {
+    errorMessage.value = error.message || 'No se pudo actualizar la ventana de agendamiento.'
+  } finally {
+    isSavingWindow.value = false
+  }
+}
+
+onMounted(() => {
+  loadProfessionals()
+  loadBookingWindow()
+  loadCancellationPolicy()
+})
 </script>
 
 <template>
@@ -354,7 +446,7 @@ onMounted(() => loadProfessionals())
     <template v-else>
       <div class="layout-grid">
         <div class="column">
-          <!-- ═══ Agregar horario (ADMIN / SCHEDULER) ═══ -->
+          <!-- ═══ Agregar horario (solo ADMIN) ═══ -->
           <div v-if="canManage" class="card">
             <h3>Agregar horario</h3>
 
@@ -397,8 +489,73 @@ onMounted(() => loadProfessionals())
             </button>
           </div>
 
+          <!-- ═══ Ventana de agendamiento ═══ -->
+          <div class="card" :class="{ 'mt-4': canManage }">
+            <h3>Ventana de Agendamiento</h3>
+            <p class="section-desc">
+              Cuantas semanas hacia adelante se habilitan las citas. Aplica a todos los profesionales
+              y es el limite que ven los pacientes al agendar.
+            </p>
+            <form v-if="canManage" @submit.prevent="handleSaveBookingWindow" class="interval-form" novalidate>
+              <div class="form-group interval-input">
+                <label for="bookingWindowWeeks">Semanas de anticipacion</label>
+                <input
+                  id="bookingWindowWeeks"
+                  v-model="bookingWindowWeeks"
+                  type="number"
+                  :min="MIN_BOOKING_WINDOW_WEEKS"
+                  :max="MAX_BOOKING_WINDOW_WEEKS"
+                  step="1"
+                  :disabled="isSavingWindow"
+                />
+              </div>
+              <button type="submit" class="btn btn-primary" :disabled="isSavingWindow">
+                <span v-if="isSavingWindow" class="spinner"></span>
+                <span v-else>Guardar</span>
+              </button>
+            </form>
+            <span v-if="bookingWindowError" class="field-error">{{ bookingWindowError }}</span>
+            <p v-if="currentBookingWindow" class="interval-readonly" :class="{ 'mt-3': canManage }">
+              Vigente: <strong>{{ currentBookingWindow.bookingWindowWeeks }}
+              {{ currentBookingWindow.bookingWindowWeeks === 1 ? 'semana' : 'semanas' }}</strong>
+              (hoy se puede agendar hasta el {{ currentBookingWindow.lastBookableDate }})
+            </p>
+          </div>
+
+          <!-- ═══ Politica de cancelacion (CR-01) ═══ -->
+          <div class="card mt-4">
+            <h3>Política de Cancelación</h3>
+            <p class="section-desc">
+              Con cuántas horas de anticipación un paciente puede cancelar su cita. El cambio
+              aplica de inmediato para todas las cancelaciones.
+            </p>
+            <form v-if="canManage" @submit.prevent="handleSaveCancellationNotice" class="interval-form" novalidate>
+              <div class="form-group interval-input">
+                <label for="cancellationNoticeHours">Horas de anticipación</label>
+                <input
+                  id="cancellationNoticeHours"
+                  v-model="cancellationNoticeHours"
+                  type="number"
+                  :min="MIN_NOTICE_HOURS"
+                  :max="MAX_NOTICE_HOURS"
+                  step="1"
+                  :disabled="isSavingCancellationNotice"
+                />
+              </div>
+              <button type="submit" class="btn btn-primary" :disabled="isSavingCancellationNotice">
+                <span v-if="isSavingCancellationNotice" class="spinner"></span>
+                <span v-else>Guardar</span>
+              </button>
+            </form>
+            <span v-if="cancellationNoticeError" class="field-error">{{ cancellationNoticeError }}</span>
+            <p v-if="cancellationPolicy" class="interval-readonly cancellation-readonly" :class="{ 'mt-3': canManage }">
+              Vigente: <strong>{{ cancellationPolicy.minNoticeHours }}
+              {{ cancellationPolicy.minNoticeHours === 1 ? 'hora' : 'horas' }}</strong> antes de la cita
+            </p>
+          </div>
+
           <!-- ═══ Duracion de citas ═══ -->
-          <div v-if="selectedProfessional" class="card" :class="{ 'mt-4': canManage }">
+          <div v-if="selectedProfessional" class="card mt-4">
             <h3>Duracion de las Citas</h3>
             <p class="section-desc">
               Tiempo que dura cada cita de {{ professionalName(selectedProfessional) }}. Las citas ya agendadas no se modifican.
@@ -441,7 +598,7 @@ onMounted(() => loadProfessionals())
               <div v-if="isLoadingSlots" class="loading-state"><p>Calculando franjas...</p></div>
               <div v-else-if="hasQueriedSlots && availableSlots.length === 0" class="empty-state">
                 <p>No hay franjas disponibles ese dia.</p>
-                <small>Verifica que el profesional atienda ese dia de la semana y que la agenda no este llena.</small>
+                <small>Verifica que el profesional atienda ese dia de la semana, que la fecha este dentro de la ventana de agendamiento y que la agenda no este llena.</small>
               </div>
               <div v-else-if="availableSlots.length > 0">
                 <h4>{{ availableSlots.length }} franjas disponibles</h4>
@@ -537,6 +694,7 @@ onMounted(() => loadProfessionals())
 .card-head { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.5rem; }
 .section-desc { color: #64748b; font-size: 0.875rem; margin: 0 0 1rem; }
 .mt-4 { margin-top: 1.5rem; }
+.mt-3 { margin-top: 1rem; }
 .w-full { width: 100%; }
 
 /* Semana */

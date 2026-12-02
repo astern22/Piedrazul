@@ -304,6 +304,28 @@ export function validateIntervalMinutes(value) {
 }
 
 /**
+ * Ventana de agendamiento: numero entero de semanas entre 1 y 52 (E3-HU01).
+ * Coincide con BookingWindowRequest del backend.
+ */
+export const MIN_BOOKING_WINDOW_WEEKS = 1
+export const MAX_BOOKING_WINDOW_WEEKS = 52
+
+export function validateBookingWindowWeeks(value) {
+  const requiredError = required(value, 'La ventana de agendamiento')
+  if (requiredError) return requiredError
+
+  const num = Number(value)
+  if (
+    !Number.isInteger(num) ||
+    num < MIN_BOOKING_WINDOW_WEEKS ||
+    num > MAX_BOOKING_WINDOW_WEEKS
+  ) {
+    return `La ventana de agendamiento debe ser un numero entero de semanas entre ${MIN_BOOKING_WINDOW_WEEKS} y ${MAX_BOOKING_WINDOW_WEEKS}.`
+  }
+  return null
+}
+
+/**
  * Busca una disponibilidad semanal existente que se cruce con el rango indicado
  * (mismo dia). Los rangos contiguos (08:00-12:00 y 12:00-14:00) no se consideran cruce.
  * Retorna el registro que se cruza o null.

@@ -2,7 +2,7 @@ name: Test Suite CI
 
 on:
   push:
-    branches: [ develop, master, feat/pruebas, CI/CD ]
+    branches: [ develop, master, feat/pruebas, CI/CD, entrega-tercer-corte, demo-usuarios-locales, reagendamiento-citas ]
   pull_request:
     branches: [ develop, master ]
 
@@ -51,6 +51,9 @@ jobs:
         run: |
           cd frontend
           npm test
+
+      - name: Build production frontend
+        run: npm run build --prefix frontend
 
   e2e-tests:
     name: End-to-End Tests (Playwright)
