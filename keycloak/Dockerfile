@@ -5,6 +5,7 @@ ENV KC_CACHE=local
 
 COPY ./piedrazul-realm.json /opt/keycloak/data/import/piedrazul-realm.json
 
+ENV KC_CACHE=local
 RUN /opt/keycloak/bin/kc.sh build
 
 FROM quay.io/keycloak/keycloak:26.4
